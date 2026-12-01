@@ -21,6 +21,37 @@ export function getApiErrorMessage(error, fallback = 'The request could not be c
   return error?.response?.data?.error || error?.response?.data?.message || error?.message || fallback
 }
 
+const orderStatusAliases = {
+  PENDING: 'PLACED',
+  CONFIRM: 'CONFIRMED',
+  PREPARING: 'PACKED',
+  PROCESSING: 'PACKED',
+  ON_THE_WAY: 'OUT_FOR_DELIVERY',
+  ACCEPTED: 'CONFIRMED',
+  PICKED_UP: 'PACKED',
+  CANCELLED: 'CANCELED',
+}
+const orderStatusValues = new Set([
+  'PLACED',
+  'CONFIRMED',
+  'PACKED',
+  'OUT_FOR_DELIVERY',
+  'DELIVERED',
+  'CANCELED',
+])
+
+export function normalizeOrderStatus(status) {
+  if (typeof status !== 'string' || !status.trim()) {
+    throw new TypeError('An order status is required.')
+  }
+  const normalized = status.trim().toUpperCase().replace(/[\s-]+/g, '_')
+  const value = orderStatusAliases[normalized] || normalized
+  if (!orderStatusValues.has(value)) {
+    throw new TypeError(`Unsupported order status "${status}".`)
+  }
+  return value
+}
+
 export function normalizeRole(role) {
   return String(role || '').toLowerCase()
 }
@@ -56,14 +87,20 @@ export function normalizeOrder(order) {
     DELIVERED: 'Delivered',
     CANCELED: 'Canceled',
   }
+  const rawOrderStatus = order.orderStatus
+  const statusKey = typeof rawOrderStatus === 'string'
+    ? rawOrderStatus.trim().toUpperCase().replace(/[\s-]+/g, '_')
+    : ''
+  const normalizedOrderStatus = orderStatusAliases[statusKey] || statusKey || rawOrderStatus
   const customer = order.customer || {}
   return {
     ...order,
+    orderStatus: normalizedOrderStatus,
     code: order.orderCode,
     customerId: order.customerId || customer.id,
     customerName: customer.fullName || order.customerName || '',
     email: customer.email || order.email || '',
-    status: orderStatuses[order.orderStatus] || order.orderStatus || order.status,
+    status: orderStatuses[normalizedOrderStatus] || normalizedOrderStatus || order.status,
     paymentMethod: paymentMethods[order.paymentMethod] || order.paymentMethod,
     paymentStatus: order.paymentStatus,
     date: order.createdAt || order.date,
@@ -88,6 +125,9 @@ export function normalizeOrder(order) {
 export const authApi = {
   register: (data) => api.post('/auth/register', data),
   login: (data) => api.post('/auth/login', data),
+  logout: (token) => api.post('/auth/logout', {}, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  }),
   me: () => api.get('/auth/me'),
   updateProfile: (data) => api.put('/auth/profile', data),
   changePassword: (data) => api.put('/auth/change-password', data),
@@ -151,8 +191,23 @@ export const orders = {
     return { ...response, data: { ...response.data, order: normalizeOrder(response.data.order) } }
   },
   cancel: (id) => api.patch(`/orders/${id}/cancel`),
-  updateStatus: (id, status) => api.patch(`/orders/${id}/status`, { status }),
-  assignRider: (id, riderId) => api.patch(`/orders/${id}/assign-rider`, { riderId }),
+  async updateStatus(id, status) {
+    const response = await api.patch(`/orders/${id}/status`, { status: normalizeOrderStatus(status) })
+    return { ...response, data: { ...response.data, order: normalizeOrder(response.data.order) } }
+  },
+  async assignRider(id, riderId) {
+    const resolvedRiderId = riderId === null
+      ? null
+      : typeof riderId === 'string'
+        ? riderId.trim()
+        : [riderId?.id, riderId?.riderId, riderId?.deliveryId, riderId?.driverId, riderId?.userId]
+          .find((value) => typeof value === 'string' && value.trim())
+    if (resolvedRiderId !== null && !resolvedRiderId) {
+      throw new TypeError('Select an active delivery rider before assigning this order.')
+    }
+    const response = await api.patch(`/orders/${id}/assign-rider`, { riderId: resolvedRiderId })
+    return { ...response, data: { ...response.data, order: normalizeOrder(response.data.order) } }
+  },
 }
 
 export const delivery = {
@@ -165,10 +220,11 @@ export const delivery = {
     }
   },
   setAvailability: (isOnline) => api.patch('/delivery/availability', { isOnline }),
-  advance: (id, status) => api.patch(`/delivery/orders/${id}/advance`, { status }),
+  advance: (id, status) => api.patch(`/delivery/orders/${id}/advance`, { status: normalizeOrderStatus(status) }),
   complete: (id, data) => api.post(`/delivery/orders/${id}/complete`, data),
   issue: (id, issue) => api.post(`/delivery/orders/${id}/issue`, { issue }),
   decline: (id) => api.patch(`/delivery/orders/${id}/decline`),
+  auditLogs: (params) => api.get('/delivery/audit-logs', { params }),
 }
 
 export const customers = {
@@ -189,6 +245,7 @@ export const adminApi = {
   dashboard: () => api.get('/admin/dashboard'),
   weeklyRevenue: () => api.get('/admin/revenue/weekly'),
   lowStock: () => api.get('/admin/inventory/low-stock'),
+  stockMovements: () => api.get('/admin/inventory/movements'),
   orderDetail: (id) => api.get(`/admin/orders/${id}`),
   auditLogs: (params) => api.get('/admin/audit-logs', { params }),
 }

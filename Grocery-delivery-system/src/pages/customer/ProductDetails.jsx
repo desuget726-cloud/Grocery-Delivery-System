@@ -1,8 +1,10 @@
-import { ArrowLeft, Heart, Image, Minus, Plus, ShoppingCart } from 'lucide-react'
+import { ArrowLeft, Heart, Minus, Plus, ShoppingCart } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import ProductCard from '../../components/ProductCard.jsx'
+import ImageWithFallback from '../../components/ImageWithFallback.jsx'
 import { useCart } from '../../context/CartContext.jsx'
+import { useStoreSettings } from '../../context/StoreSettingsContext.jsx'
 import { useWishlist } from '../../context/WishlistContext.jsx'
 import { getApiErrorMessage, products as productsApi } from '../../services/api.js'
 import { useToast } from '../../context/ToastContext.jsx'
@@ -12,6 +14,7 @@ import formatCurrency from '../../utils/formatCurrency.js'
 function ProductDetails() {
   const { id, productId } = useParams()
   const toast = useToast()
+  const storeSettings = useStoreSettings()
   const [product, setProduct] = useState(null)
   const [relatedProducts, setRelatedProducts] = useState([])
   const [loadedProductId, setLoadedProductId] = useState(null)
@@ -87,20 +90,14 @@ function ProductDetails() {
 
       <section className="grid gap-8 rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-8 lg:grid-cols-2">
         <div className="relative overflow-hidden rounded-2xl bg-emerald-50">
-          {image ? (
-            <img
-              src={image}
-              alt={product.name}
-              className="h-[360px] w-full rounded-2xl object-cover sm:h-[440px]"
-            />
-          ) : (
-            <div className="flex h-[360px] w-full items-center justify-center sm:h-[440px]">
-              <Image aria-hidden="true" size={72} strokeWidth={1.2} className="text-emerald-300" />
-            </div>
-          )}
+          <ImageWithFallback
+            src={image}
+            alt={product.name}
+            className="h-[360px] w-full rounded-2xl object-cover sm:h-[440px]"
+          />
           {isDiscounted && (
             <span className="absolute left-4 top-4 rounded-full bg-[#F04E00] px-3 py-1.5 text-sm font-bold text-white shadow-sm">
-              14% OFF
+              {Math.round((1 - Number(product.price) / Number(product.originalPrice)) * 100)}% OFF
             </span>
           )}
         </div>
@@ -145,7 +142,9 @@ function ProductDetails() {
             {inStock ? `${product.stock} in stock` : 'Currently out of stock'}
           </p>
           <p className="mt-4 w-fit rounded-xl bg-emerald-50 px-3 py-2 text-sm font-medium text-emerald-800">
-            ⚡ Fast 30–45 min delivery in Addis Ababa • Free over 500 ETB
+            {storeSettings
+              ? `Delivery options: ${(storeSettings.timeSlots || []).map((slot) => typeof slot === 'string' ? slot : slot.name).filter(Boolean).join(', ') || 'Not configured'} • Free over ${formatCurrency(storeSettings.freeDeliveryThreshold)}`
+              : 'Delivery information unavailable'}
           </p>
           <p className="mt-5 leading-7 text-slate-600">{product.description}</p>
 

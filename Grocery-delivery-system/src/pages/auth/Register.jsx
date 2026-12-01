@@ -139,7 +139,7 @@ function Register() {
               <Leaf aria-hidden="true" size={21} />
             </span>
             <span>
-              <span className="block font-semibold text-[#283B2D]">100% Fresh Ingredients</span>
+              <span className="block font-semibold text-[#283B2D]">Fresh Ingredients</span>
               <span className="mt-1 block text-sm text-[#738074]">Carefully selected for your health</span>
             </span>
           </li>
@@ -163,14 +163,6 @@ function Register() {
           </li>
         </ul>
 
-        <div className="absolute bottom-28 right-7 z-20 flex h-28 w-28 rotate-6 flex-col items-center justify-center rounded-full bg-[#4D7C0F] text-center text-white shadow-lg sm:bottom-32 sm:right-12 sm:h-32 sm:w-32">
-          <span className="text-2xl font-bold leading-none">10%</span>
-          <span className="mt-1 text-[11px] font-semibold leading-tight">
-            Discount for
-            <br />
-            2 orders
-          </span>
-        </div>
         <img
           src={saladBowl}
           alt=""

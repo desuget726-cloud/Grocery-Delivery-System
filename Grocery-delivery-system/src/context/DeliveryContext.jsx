@@ -19,14 +19,26 @@ const emptyState = {
 
 function deliveryStatus(order) {
   const statuses = {
+    PENDING: 'Incoming',
     PLACED: 'Incoming',
+    CONFIRM: 'Accepted',
     CONFIRMED: 'Accepted',
+    ACCEPTED: 'Accepted',
     PACKED: 'Picked Up',
+    PREPARING: 'Picked Up',
+    PROCESSING: 'Picked Up',
+    PICKED_UP: 'Picked Up',
     OUT_FOR_DELIVERY: 'Out for Delivery',
+    ON_THE_WAY: 'Out for Delivery',
     DELIVERED: 'Delivered',
     CANCELED: 'Canceled',
+    CANCELLED: 'Canceled',
   }
-  return statuses[order.orderStatus] || order.status
+  const rawStatus = order.orderStatus || order.status
+  const statusKey = typeof rawStatus === 'string'
+    ? rawStatus.trim().replace(/([a-z])([A-Z])/g, '$1_$2').toUpperCase().replace(/[\s-]+/g, '_')
+    : ''
+  return statuses[statusKey] || statuses[order.status] || order.status || ''
 }
 
 function toDeliveryOrder(order) {
@@ -64,10 +76,14 @@ function metrics(completedOrders) {
 
 export function DeliveryProvider({ children }) {
   const toast = useToast()
-  const { isAuthenticated, user } = useAuth()
+  const { isAuthenticated, loading: authLoading, user } = useAuth()
   const [deliveryState, setDeliveryState] = useState(emptyState)
   const [loading, setLoading] = useState(false)
+  const [dashboardRequestComplete, setDashboardRequestComplete] = useState(false)
   const stateRef = useRef(deliveryState)
+  const dashboardRefreshInFlight = useRef(false)
+  const dashboardLoaded = useRef(false)
+  const lastRefreshError = useRef('')
 
   const commitState = useCallback((update) => {
     const next = typeof update === 'function' ? update(stateRef.current) : update
@@ -77,11 +93,17 @@ export function DeliveryProvider({ children }) {
   }, [])
 
   const refreshDashboard = useCallback(async () => {
+    if (authLoading) return
     if (!isAuthenticated || user?.role !== 'delivery') {
+      dashboardLoaded.current = false
+      setDashboardRequestComplete(false)
       commitState(emptyState)
+      setLoading(false)
       return
     }
-    setLoading(true)
+    if (dashboardRefreshInFlight.current) return
+    dashboardRefreshInFlight.current = true
+    if (!dashboardLoaded.current) setLoading(true)
     try {
       const dashboard = await deliveryApi.getDashboard()
       const activeOrders = (dashboard.activeOrders || []).map(toDeliveryOrder)
@@ -96,16 +118,42 @@ export function DeliveryProvider({ children }) {
         completedHistory,
         ...metrics(completedHistory),
       })
+      dashboardLoaded.current = true
+      lastRefreshError.current = ''
     } catch (error) {
-      toast.error(getApiErrorMessage(error, 'Could not load delivery assignments.'))
+      const message = getApiErrorMessage(error, 'Could not load delivery assignments.')
+      if (lastRefreshError.current !== message) toast.error(message)
+      lastRefreshError.current = message
     } finally {
+      dashboardRefreshInFlight.current = false
+      setDashboardRequestComplete(true)
       setLoading(false)
     }
-  }, [commitState, isAuthenticated, toast, user])
+  }, [authLoading, commitState, isAuthenticated, toast, user])
 
   useEffect(() => {
-    Promise.resolve().then(refreshDashboard)
-  }, [refreshDashboard])
+    if (authLoading) return undefined
+
+    const initialRefreshId = window.setTimeout(() => {
+      void refreshDashboard()
+    }, 0)
+    if (!isAuthenticated || user?.role !== 'delivery') {
+      return () => window.clearTimeout(initialRefreshId)
+    }
+
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === 'visible') void refreshDashboard()
+    }
+    const intervalId = window.setInterval(refreshWhenVisible, 30_000)
+    document.addEventListener('visibilitychange', refreshWhenVisible)
+    window.addEventListener('focus', refreshWhenVisible)
+    return () => {
+      window.clearTimeout(initialRefreshId)
+      window.clearInterval(intervalId)
+      document.removeEventListener('visibilitychange', refreshWhenVisible)
+      window.removeEventListener('focus', refreshWhenVisible)
+    }
+  }, [authLoading, isAuthenticated, refreshDashboard, user?.role])
 
   const toggleOnline = useCallback(async () => {
     const nextStatus = !stateRef.current.isOnline
@@ -285,7 +333,11 @@ export function DeliveryProvider({ children }) {
 
   const value = {
     ...deliveryState,
-    loading,
+    loading: loading || (
+      isAuthenticated &&
+      user?.role === 'delivery' &&
+      !dashboardRequestComplete
+    ),
     refreshDashboard,
     acceptOrder,
     advanceOrderStatus,

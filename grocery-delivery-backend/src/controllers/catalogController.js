@@ -6,6 +6,9 @@ const productFields = [
   'name',
   'sku',
   'categoryId',
+  'categorySlug',
+  'categoryName',
+  'category',
   'description',
   'price',
   'compareAtPrice',
@@ -19,19 +22,19 @@ const productFields = [
   'isActive',
 ]
 
-function pickProductData(body, partial) {
+async function pickProductData(body, partial) {
   const data = {}
   for (const field of productFields) {
     if (Object.prototype.hasOwnProperty.call(body, field)) data[field] = body[field]
   }
   if (!partial) {
-    for (const field of ['name', 'sku', 'categoryId', 'price', 'unit']) {
+    for (const field of ['name', 'sku', 'price', 'unit']) {
       if (data[field] === undefined || data[field] === null || data[field] === '') {
         throw httpError(400, `${field} is required`)
       }
     }
   }
-  for (const field of ['name', 'sku', 'categoryId', 'unit']) {
+  for (const field of ['name', 'sku', 'unit']) {
     if (data[field] !== undefined) data[field] = requiredString(data[field], field)
   }
   if (data.price !== undefined && (!Number.isFinite(Number(data.price)) || Number(data.price) < 0)) {
@@ -60,10 +63,44 @@ function pickProductData(body, partial) {
     if (Number.isNaN(date.getTime())) throw httpError(400, 'expiryDate must be a valid date')
     data.expiryDate = date
   }
+
+  const categoryFields = ['categoryId', 'categorySlug', 'categoryName', 'category']
+  const hasCategoryInput = categoryFields.some((field) => data[field] !== undefined)
+  if (!partial || hasCategoryInput) {
+    const categorySelectors = categoryFields
+      .map((field) => data[field])
+      .filter((value) => value !== undefined && value !== null && (typeof value !== 'string' || value.trim()))
+      .map((value) => requiredString(value, 'category'))
+    if (!categorySelectors.length) {
+      throw httpError(400, 'categoryId, categorySlug, or categoryName is required')
+    }
+
+    let category = null
+    for (const selector of categorySelectors) {
+      category = await prisma.category.findFirst({
+        where: {
+          OR: [
+            { id: selector },
+            { slug: selector.toLowerCase() },
+            { name: { equals: selector, mode: 'insensitive' } },
+          ],
+        },
+      })
+      if (category) break
+    }
+    if (!category) throw httpError(400, 'The selected category does not exist')
+
+    data.categoryId = category.id
+  }
+  delete data.categorySlug
+  delete data.categoryName
+  delete data.category
+
   return data
 }
 
 exports.listProducts = async (req, res) => {
+  res.set('Cache-Control', 'no-store')
   const includeInactive = req.user && req.user.role === 'ADMIN' && req.query.includeInactive === 'true'
   const where = includeInactive ? {} : { isActive: true }
   const { search, category, onSale, maxPrice, sort } = req.query
@@ -83,17 +120,18 @@ exports.listProducts = async (req, res) => {
     if (!Number.isFinite(amount) || amount < 0) throw httpError(400, 'maxPrice must be a non-negative number')
     where.price = { lte: amount }
   }
+  const newestFirst = [{ createdAt: 'desc' }, { id: 'desc' }]
   const sortMap = {
     'price-asc': { price: 'asc' },
     'price-low': { price: 'asc' },
     'price-desc': { price: 'desc' },
     'price-high': { price: 'desc' },
-    newest: { id: 'desc' },
+    newest: newestFirst,
     name: { name: 'asc' },
     popular: { rating: 'desc' },
-    featured: { isFeatured: 'desc' },
+    featured: [{ isFeatured: 'desc' }, { createdAt: 'desc' }],
   }
-  const orderBy = sortMap[sort] || { name: 'asc' }
+  const orderBy = sortMap[sort] || newestFirst
   let products = await prisma.product.findMany({ where, orderBy, include: { category: true } })
   if (onSale === 'true') {
     products = products.filter((product) =>
@@ -119,7 +157,8 @@ exports.getProduct = async (req, res) => {
 }
 
 exports.createProduct = async (req, res) => {
-  const data = pickProductData(req.body, false)
+  const data = await pickProductData(req.body, false)
+  if (data.isActive === undefined) data.isActive = true
   try {
     const product = await prisma.product.create({ data, include: { category: true } })
     await logAudit({
@@ -139,7 +178,7 @@ exports.createProduct = async (req, res) => {
 }
 
 exports.updateProduct = async (req, res) => {
-  const data = pickProductData(req.body, true)
+  const data = await pickProductData(req.body, true)
   if (!Object.keys(data).length) throw httpError(400, 'Provide at least one product field to update')
   try {
     const product = await prisma.product.update({ where: { id: req.params.id }, data, include: { category: true } })
@@ -189,7 +228,7 @@ exports.updateStock = async (req, res) => {
     throw httpError(400, 'The stock adjustment sign does not match the movement type')
   }
 
-  const product = await prisma.$transaction(async (tx) => {
+  const result = await prisma.$transaction(async (tx) => {
     const changed = await tx.product.updateMany({
       where: {
         id: req.params.id,
@@ -206,7 +245,7 @@ exports.updateStock = async (req, res) => {
       if (!current) throw httpError(404, 'Product not found')
       throw httpError(409, 'Stock cannot be reduced below zero')
     }
-    await tx.stockMovement.create({
+    const movement = await tx.stockMovement.create({
       data: {
         productId: req.params.id,
         type,
@@ -214,9 +253,15 @@ exports.updateStock = async (req, res) => {
         note: typeof req.body.note === 'string' ? req.body.note.trim() : null,
         createdBy: req.user.id,
       },
+      include: { creator: { select: { fullName: true } } },
     })
-    return tx.product.findUnique({ where: { id: req.params.id }, include: { category: true } })
+    const product = await tx.product.findUnique({
+      where: { id: req.params.id },
+      include: { category: true },
+    })
+    return { product, movement }
   })
+  const { product, movement } = result
   await logAudit({
     req,
     user: req.user,
@@ -225,7 +270,7 @@ exports.updateStock = async (req, res) => {
     entityId: product.id,
     details: `${type} adjustment of ${Math.abs(quantity)} units for ${product.name}.`,
   })
-  return res.json({ product })
+  return res.json({ product, movement })
 }
 
 exports.listCategories = async (req, res) => {

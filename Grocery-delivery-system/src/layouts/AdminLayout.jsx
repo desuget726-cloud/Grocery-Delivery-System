@@ -13,7 +13,6 @@ import {
   LogOut,
   Menu,
   MessageSquareText,
-  Package,
   PackagePlus,
   Plus,
   Search,
@@ -27,6 +26,7 @@ import Sidebar from '../components/Sidebar.jsx'
 import { useAuth } from '../context/AuthContext.jsx'
 import { LANGUAGES, useLanguage } from '../context/LanguageContext.jsx'
 import { useToast } from '../context/ToastContext.jsx'
+import { useStoreSettings } from '../context/StoreSettingsContext.jsx'
 import useAdminNotifications from '../hooks/useAdminNotifications.js'
 
 const pageNames = {
@@ -47,22 +47,6 @@ const pageNames = {
 }
 
 const searchRecords = [
-  {
-    title: 'GDS-2531 • Abebe Kebede',
-    detail: 'Order · Bole delivery',
-    href: '/admin/orders',
-    keywords: 'gds-2531 order abebe kebede bole',
-    icon: ClipboardList,
-    tone: 'bg-blue-50 text-[#0B4B8C]',
-  },
-  {
-    title: 'Organic Hass Avocados',
-    detail: 'Product · Fresh produce',
-    href: '/admin/products',
-    keywords: 'organic hass avocados product produce',
-    icon: Package,
-    tone: 'bg-emerald-50 text-[#1E8E3E]',
-  },
   {
     title: 'Coupons',
     detail: 'Promotions and discounts',
@@ -98,24 +82,11 @@ const searchRecords = [
 ]
 
 const quickActions = [
-  { translationKey: 'addProduct', href: '/admin/products', icon: PackagePlus },
-  { translationKey: 'createCoupon', href: '/admin/promotions', icon: TicketPercent },
-  { translationKey: 'addRider', href: '/admin/delivery-staff', icon: Bike },
-  { translationKey: 'recordStockIn', href: '/admin/inventory', icon: Boxes },
+  { translationKey: 'addProduct', href: '/admin/products', action: 'add-product', icon: PackagePlus },
+  { translationKey: 'createCoupon', href: '/admin/promotions', action: 'create-coupon', icon: TicketPercent },
+  { translationKey: 'addRider', href: '/admin/delivery-staff', action: 'add-rider', icon: Bike },
+  { translationKey: 'recordStockIn', href: '/admin/inventory', action: 'stock-in', icon: Boxes },
 ]
-
-const STORE_SETTINGS_KEY = 'grocery_admin_settings'
-
-function getStoreIsOpen() {
-  try {
-    const savedSettings = window.localStorage.getItem(STORE_SETTINGS_KEY)
-    if (!savedSettings) return true
-    return JSON.parse(savedSettings)?.storeProfile?.isOpen !== false
-  } catch (error) {
-    console.error('Unable to load store availability:', error)
-    return true
-  }
-}
 
 function getPageTitle(pathname, t) {
   const segments = pathname.split('/').filter(Boolean)
@@ -131,7 +102,8 @@ function AdminLayout() {
   const [search, setSearch] = useState('')
   const [searchOpen, setSearchOpen] = useState(false)
   const [notifications, setNotifications] = useAdminNotifications()
-  const [storeIsOpen, setStoreIsOpen] = useState(getStoreIsOpen)
+  const storeSettings = useStoreSettings()
+  const storeIsOpen = storeSettings?.isStoreOpen
   const unreadCount = notifications.filter((notification) => notification.unread).length
   const { language, setLanguage, t } = useLanguage()
   const { logout, user } = useAuth()
@@ -144,23 +116,6 @@ function AdminLayout() {
   const notificationsRef = useRef(null)
   const languageRef = useRef(null)
   const profileRef = useRef(null)
-
-  useEffect(() => {
-    const syncStoreStatus = (event) => {
-      if (event.type === 'grocery-store-status-change') {
-        setStoreIsOpen(event.detail?.isOpen !== false)
-      } else if (event.key === STORE_SETTINGS_KEY || event.key === null) {
-        setStoreIsOpen(getStoreIsOpen())
-      }
-    }
-
-    window.addEventListener('grocery-store-status-change', syncStoreStatus)
-    window.addEventListener('storage', syncStoreStatus)
-    return () => {
-      window.removeEventListener('grocery-store-status-change', syncStoreStatus)
-      window.removeEventListener('storage', syncStoreStatus)
-    }
-  }, [])
 
   const pageTitle = getPageTitle(location.pathname, t)
   const searchResults = useMemo(() => {
@@ -219,6 +174,15 @@ function AdminLayout() {
     setOpenPopover(null)
     logout()
     navigate('/login')
+  }
+
+  const handleQuickAction = (action) => {
+    setOpenPopover(null)
+    navigate(action.href, {
+      state: {
+        quickCreateAction: action.action,
+      },
+    })
   }
 
   const clearSearch = () => {
@@ -284,16 +248,20 @@ function AdminLayout() {
             <Link
               to="/admin/settings"
               className={`hidden items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-1 text-xs font-medium transition xl:flex ${
-                storeIsOpen
+                storeIsOpen === true
                   ? 'border-emerald-200 bg-emerald-50 text-[#1E8E3E] hover:bg-emerald-100'
-                  : 'border-orange-200 bg-orange-50 text-[#F04E00] hover:bg-orange-100'
+                  : storeIsOpen === false
+                    ? 'border-orange-200 bg-orange-50 text-[#F04E00] hover:bg-orange-100'
+                    : 'border-slate-200 bg-slate-50 text-slate-500'
               }`}
             >
               <span className="relative flex h-2 w-2">
-                <span className={`absolute inline-flex h-full w-full animate-ping rounded-full opacity-40 ${storeIsOpen ? 'bg-[#1E8E3E]' : 'bg-[#F04E00]'}`} />
-                <span className={`relative inline-flex h-2 w-2 rounded-full ${storeIsOpen ? 'bg-[#1E8E3E]' : 'bg-[#F04E00]'}`} />
+                {storeIsOpen !== undefined && (
+                  <span className={`absolute inline-flex h-full w-full animate-ping rounded-full opacity-40 ${storeIsOpen ? 'bg-[#1E8E3E]' : 'bg-[#F04E00]'}`} />
+                )}
+                <span className={`relative inline-flex h-2 w-2 rounded-full ${storeIsOpen === true ? 'bg-[#1E8E3E]' : storeIsOpen === false ? 'bg-[#F04E00]' : 'bg-slate-400'}`} />
               </span>
-              {t(storeIsOpen ? 'storeOpen' : 'Store Closed')}
+              {storeIsOpen === undefined ? 'Loading…' : t(storeIsOpen ? 'storeOpen' : 'Store Closed')}
             </Link>
           </div>
 
@@ -389,16 +357,16 @@ function AdminLayout() {
                   {quickActions.map((action) => {
                     const Icon = action.icon
                     return (
-                      <Link
+                      <button
                         key={action.translationKey}
                         role="menuitem"
-                        to={action.href}
-                        onClick={() => setOpenPopover(null)}
-                        className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium text-gray-700 transition hover:bg-emerald-50 hover:text-[#0E532B]"
+                        type="button"
+                        onClick={() => handleQuickAction(action)}
+                        className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-gray-700 transition hover:bg-emerald-50 hover:text-[#0E532B]"
                       >
                         <Icon aria-hidden="true" size={17} className="text-[#1E8E3E]" />
                         {t(action.translationKey)}
-                      </Link>
+                      </button>
                     )
                   })}
                 </div>

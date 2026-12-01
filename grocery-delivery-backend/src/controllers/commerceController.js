@@ -547,11 +547,41 @@ exports.listStaff = async (req, res) => {
     select: {
       id: true, fullName: true, email: true, phone: true, role: true, status: true,
       isOnline: true, vehicleType: true, plateNumber: true, assignedZone: true,
-      rating: true, codCashHeld: true, createdAt: true,
+      rating: true, codCashHeld: true, loyaltyTier: true, createdAt: true,
+      addresses: { select: { zone: true, street: true } },
+      customerOrders: {
+        where: { orderStatus: { not: 'CANCELED' } },
+        orderBy: { createdAt: 'desc' },
+        take: 3,
+        select: { orderCode: true, total: true, orderStatus: true, createdAt: true },
+      },
     },
     orderBy: { createdAt: 'desc' },
   })
-  return res.json({ users })
+  if (role !== 'CUSTOMER') return res.json({ users })
+
+  const orderTotals = await prisma.order.groupBy({
+    by: ['customerId'],
+    where: { orderStatus: { not: 'CANCELED' } },
+    _count: { _all: true },
+    _sum: { total: true },
+  })
+  const totalsByCustomer = new Map(orderTotals.map((item) => [item.customerId, item]))
+  const customers = users.map(({ customerOrders, ...user }) => {
+    const totals = totalsByCustomer.get(user.id)
+    return {
+      ...user,
+      orderCount: totals?._count._all || 0,
+      totalSpent: totals?._sum.total || 0,
+      recentOrders: customerOrders.map((order) => ({
+        id: order.orderCode,
+        date: order.createdAt,
+        amount: order.total,
+        status: order.orderStatus,
+      })),
+    }
+  })
+  return res.json({ users: customers })
 }
 
 exports.createStaff = async (req, res) => {

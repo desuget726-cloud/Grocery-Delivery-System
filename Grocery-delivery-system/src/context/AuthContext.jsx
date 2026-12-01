@@ -273,6 +273,11 @@ export function AuthProvider({ children }) {
 
   const logout = () => {
     logAuditEvent({ action: 'Signed out', category: 'Account', resource: 'Account' })
+    if (authRecord.token) {
+      authApi.logout(authRecord.token).catch((error) => {
+        console.error('Unable to record sign-out with the audit service:', error)
+      })
+    }
     clearPersistedAuth()
     setAuthRecord({ user: null, token: null, rememberMe: false })
     toast.success('You have been logged out.')

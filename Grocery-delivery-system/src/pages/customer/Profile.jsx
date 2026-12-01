@@ -17,12 +17,12 @@ import {
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../../context/AuthContext.jsx'
+import { useStoreSettings } from '../../context/StoreSettingsContext.jsx'
 import { useToast } from '../../context/ToastContext.jsx'
 import { logAuditEvent } from '../../services/auditLog.js'
 import { useWishlist } from '../../context/WishlistContext.jsx'
 import { getApiErrorMessage, orders as orderApi } from '../../services/api.js'
 
-const ADDIS_ZONES = ['Bole', 'Kazanchis', 'CMC', 'Sarbet', 'Piassa']
 const PROFILE_INPUT =
   'w-full rounded-xl border border-slate-200 bg-white py-3 pl-11 pr-3 text-sm text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-[#1E8E3E] focus:ring-4 focus:ring-[#1E8E3E]/10'
 const PASSWORD_INPUT =
@@ -62,6 +62,7 @@ function Profile() {
     setDefaultAddress: saveDefaultAddress,
     deleteAddress: removeAddress,
   } = useAuth()
+  const storeSettings = useStoreSettings()
   const toast = useToast()
   const { wishlistCount } = useWishlist()
   const photoInputRef = useRef(null)
@@ -77,7 +78,7 @@ function Profile() {
   }))
   const [addressDraft, setAddressDraft] = useState({
     label: 'Home',
-    zone: ADDIS_ZONES[0],
+    zone: '',
     details: '',
   })
   const [passwords, setPasswords] = useState({ current: '', next: '', confirm: '' })
@@ -86,7 +87,11 @@ function Profile() {
     next: false,
     confirm: false,
   })
-  const [ordersCount, setOrdersCount] = useState(0)
+  const [ordersCount, setOrdersCount] = useState(null)
+  const deliveryZones = (storeSettings?.zones || [])
+    .filter((zone) => typeof zone === 'string' || (zone && zone.active !== false))
+    .map((zone) => typeof zone === 'string' ? zone : zone.name)
+    .filter(Boolean)
   const displayName = profile.fullName.trim() || 'Guest Shopper'
   const displayEmail = profile.email || 'Add an email address'
   const displayPhone = profile.phone || 'Add a phone number'
@@ -341,7 +346,7 @@ function Profile() {
                 <p className="mt-1 text-sm text-slate-500">{displayPhone}</p>
                 <span className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-[#1E8E3E]/10 px-3 py-1.5 text-xs font-bold text-[#0E532B]">
                   <BadgeCheck aria-hidden="true" size={15} />
-                  Verified Fresh Member
+                  Customer Account
                 </span>
                 {profile.avatar && (
                   <button
@@ -359,7 +364,7 @@ function Profile() {
                   const statContent = (
                     <>
                       <Icon aria-hidden="true" size={17} className={`mx-auto ${color}`} />
-                      <p className="mt-1 text-lg font-extrabold text-[#0E532B]">{value}</p>
+                      <p className="mt-1 text-lg font-extrabold text-[#0E532B]">{value ?? '—'}</p>
                       <p className="text-[11px] font-medium text-slate-500">{label}</p>
                     </>
                   )
@@ -383,17 +388,15 @@ function Profile() {
               <div className="mt-4 space-y-2.5 border-t border-gray-100 pt-4 text-xs">
                 <div className="flex items-center justify-between gap-3">
                   <span className="text-gray-500">Member Since</span>
-                  <span className="font-semibold text-gray-700">Nov 2026</span>
+                  <span className="font-semibold text-gray-700">
+                    {user?.createdAt
+                      ? new Date(user.createdAt).toLocaleDateString()
+                      : '—'}
+                  </span>
                 </div>
                 <div className="flex items-center justify-between gap-3">
                   <span className="text-gray-500">Default Delivery Zone</span>
                   <span className="font-semibold text-gray-700">{defaultDeliveryZone}</span>
-                </div>
-                <div className="flex items-center justify-between gap-3">
-                  <span className="text-gray-500">Active Perk</span>
-                  <span className="rounded-full bg-orange-50 px-2.5 py-1 font-bold text-[#F04E00]">
-                    10% Off • WELCOME10
-                  </span>
                 </div>
               </div>
             </div>
@@ -533,13 +536,15 @@ function Profile() {
                 <label className="text-sm font-semibold text-slate-700">
                   Addis Ababa Zone
                   <select
+                    required
                     value={addressDraft.zone}
                     onChange={(event) =>
                       setAddressDraft((current) => ({ ...current, zone: event.target.value }))
                     }
                     className="mt-2 w-full rounded-xl border border-slate-200 bg-white px-3 py-3 text-sm outline-none focus:border-[#1E8E3E] focus:ring-4 focus:ring-[#1E8E3E]/10"
                   >
-                    {ADDIS_ZONES.map((zone) => <option key={zone}>{zone}</option>)}
+                    <option value="" disabled>Select your zone</option>
+                    {deliveryZones.map((zone) => <option key={zone}>{zone}</option>)}
                   </select>
                 </label>
                 <label className="text-sm font-semibold text-slate-700 sm:col-span-2">

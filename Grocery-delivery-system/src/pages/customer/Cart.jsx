@@ -3,16 +3,15 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import CartItem from '../../components/CartItem.jsx'
 import { useCart } from '../../context/CartContext.jsx'
+import { useStoreSettings } from '../../context/StoreSettingsContext.jsx'
 import { useToast } from '../../context/ToastContext.jsx'
 import { coupons as couponsApi, getApiErrorMessage } from '../../services/api.js'
-import {
-  FREE_DELIVERY_THRESHOLD,
-  getDeliveryFee,
-} from '../../utils/cartPricing.js'
+import { getDeliveryFee } from '../../utils/cartPricing.js'
 import formatCurrency from '../../utils/formatCurrency.js'
 
 function Cart() {
   const toast = useToast()
+  const storeSettings = useStoreSettings()
   const { cart, promoCode, setPromoCode, coupon, setCoupon, totalPrice } = useCart()
   const [promoInput, setPromoInput] = useState(promoCode)
   const [promoError, setPromoError] = useState('')
@@ -24,10 +23,13 @@ function Cart() {
       ? Math.min(totalPrice, Number(coupon.value))
       : 0
   const deliveryFee = getDeliveryFee(
-    coupon?.discountType === 'FREE_DELIVERY' ? 'FREEDEL' : '',
+    storeSettings,
     totalPrice,
+    coupon?.discountType === 'FREE_DELIVERY',
   )
-  const total = Math.max(0, totalPrice - discount) + deliveryFee
+  const total = deliveryFee === null
+    ? null
+    : Math.max(0, totalPrice - discount) + deliveryFee
 
   const applyPromoCode = async (event) => {
     event.preventDefault()
@@ -178,22 +180,29 @@ function Cart() {
             <div className="flex justify-between gap-3 text-slate-600">
               <dt>Delivery Fee</dt>
               <dd className="font-medium text-slate-900">
-                {deliveryFee === 0 ? 'Free' : formatCurrency(deliveryFee)}
+                {deliveryFee === null ? 'Unavailable' : deliveryFee === 0 ? 'Free' : formatCurrency(deliveryFee)}
               </dd>
             </div>
-            {deliveryFee > 0 && (
+            {deliveryFee > 0 && storeSettings && (
               <p className="rounded-lg bg-emerald-50 p-3 text-xs text-[#0E532B]">
-                Add {formatCurrency(FREE_DELIVERY_THRESHOLD - totalPrice)} more for free delivery.
+                Add {formatCurrency(Math.max(0, Number(storeSettings.freeDeliveryThreshold) - totalPrice))} more for free delivery.
               </p>
             )}
             <div className="flex justify-between gap-3 border-t border-slate-100 pt-4 text-base font-bold text-[#0E532B]">
               <dt>Total</dt>
-              <dd>{formatCurrency(total)}</dd>
+              <dd>{total === null ? '—' : formatCurrency(total)}</dd>
             </div>
           </dl>
 
           <Link
             to="/checkout"
+            aria-disabled={deliveryFee === null}
+            onClick={(event) => {
+              if (deliveryFee === null) {
+                event.preventDefault()
+                toast.error('Store pricing is unavailable. Please try again later.')
+              }
+            }}
             className="mt-6 flex w-full items-center justify-center gap-2 rounded-xl bg-[#1E8E3E] px-4 py-3 font-bold text-white transition hover:bg-[#0E532B]"
           >
             Proceed to Checkout <ArrowRight aria-hidden="true" size={18} />

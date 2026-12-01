@@ -4,6 +4,7 @@ import { useCart } from '../../context/CartContext.jsx'
 import { useWishlist } from '../../context/WishlistContext.jsx'
 import { coupons as couponsApi, getApiErrorMessage, products as productsApi } from '../../services/api.js'
 import { useToast } from '../../context/ToastContext.jsx'
+import ImageWithFallback from '../../components/ImageWithFallback.jsx'
 import formatCurrency from '../../utils/formatCurrency.js'
 
 function Offers() {
@@ -168,10 +169,9 @@ function Offers() {
                 className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"
               >
                 <div className="relative aspect-[4/3] overflow-hidden bg-emerald-50">
-                  <img
+                  <ImageWithFallback
                     src={product.image}
                     alt={product.name}
-                    loading="lazy"
                     className="h-full w-full object-cover"
                   />
                   <button

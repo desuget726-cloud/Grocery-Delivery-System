@@ -6,6 +6,7 @@ import { DeliveryProvider } from './context/DeliveryContext.jsx'
 import { LanguageProvider } from './context/LanguageContext.jsx'
 import { ToastProvider } from './context/ToastContext.jsx'
 import { WishlistProvider } from './context/WishlistContext.jsx'
+import { StoreSettingsProvider } from './context/StoreSettingsContext.jsx'
 import AdminLayout from './layouts/AdminLayout.jsx'
 import CustomerLayout from './layouts/CustomerLayout.jsx'
 import DeliveryLayout from './layouts/DeliveryLayout.jsx'
@@ -58,13 +59,14 @@ function NotFound() {
 
 function App() {
   return (
-    <ToastProvider>
-      <LanguageProvider>
-        <AuthProvider>
-          <WishlistProvider>
-            <CartProvider>
-              <DeliveryProvider>
-                <BrowserRouter>
+    <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+      <ToastProvider>
+        <StoreSettingsProvider>
+        <LanguageProvider>
+          <AuthProvider>
+            <WishlistProvider>
+              <CartProvider>
+                <DeliveryProvider>
             <Routes>
               <Route path="login" element={<LoginPage />} />
               <Route path="/forgot-password" element={<ForgotPassword />} />
@@ -169,13 +171,14 @@ function App() {
 
               <Route path="*" element={<NotFound />} />
             </Routes>
-                </BrowserRouter>
-              </DeliveryProvider>
-            </CartProvider>
-          </WishlistProvider>
-        </AuthProvider>
-      </LanguageProvider>
-    </ToastProvider>
+                </DeliveryProvider>
+              </CartProvider>
+            </WishlistProvider>
+          </AuthProvider>
+        </LanguageProvider>
+        </StoreSettingsProvider>
+      </ToastProvider>
+    </BrowserRouter>
   )
 }
 

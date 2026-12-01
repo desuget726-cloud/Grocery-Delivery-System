@@ -1,54 +1,24 @@
 import { ArrowRight, Zap } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import ProductCard from '../../components/ProductCard.jsx'
+import ImageWithFallback from '../../components/ImageWithFallback.jsx'
 import { categories as categoriesApi, getApiErrorMessage, products as productsApi } from '../../services/api.js'
+import { useStoreSettings } from '../../context/StoreSettingsContext.jsx'
 import { useToast } from '../../context/ToastContext.jsx'
-
-const categoryDetails = {
-  'Fruits & Vegetables': {
-    image: 'https://images.unsplash.com/photo-1542838132-92c53300491e?auto=format&fit=crop&w=700&q=85',
-    count: 24,
-  },
-  'Dairy & Eggs': {
-    image: 'https://images.unsplash.com/photo-1550583724-b2692b85b150?auto=format&fit=crop&w=700&q=85',
-    count: 18,
-  },
-  'Bakery & Bread': {
-    image: 'https://images.unsplash.com/photo-1509440159596-0249088772ff?auto=format&fit=crop&w=700&q=85',
-    count: 12,
-  },
-  'Meat & Seafood': {
-    image: 'https://images.unsplash.com/photo-1607623814075-e51df1bdc82f?auto=format&fit=crop&w=700&q=85',
-    count: 16,
-  },
-  'Pantry & Grains': {
-    image: 'https://images.unsplash.com/photo-1604719312566-8912e9c8a213?auto=format&fit=crop&w=700&q=85',
-    count: 20,
-  },
-  'Snacks & Nuts': {
-    image: 'https://images.unsplash.com/photo-1621939514649-280e2aa5f1cf?auto=format&fit=crop&w=700&q=85',
-    count: 32,
-  },
-  'Beverages & Juice': {
-    image: 'https://images.unsplash.com/photo-1600271886742-f049cd451bba?auto=format&fit=crop&w=700&q=85',
-    count: 14,
-  },
-  'Spices & Herbs': {
-    image: 'https://images.unsplash.com/photo-1532336414038-cf19250c5757?auto=format&fit=crop&w=700&q=85',
-    count: 20,
-  },
-}
+import formatCurrency from '../../utils/formatCurrency.js'
 
 function Home() {
   const toast = useToast()
+  const storeSettings = useStoreSettings()
+  const location = useLocation()
   const [heroImageFailed, setHeroImageFailed] = useState(false)
   const [categories, setCategories] = useState([])
   const [products, setProducts] = useState([])
 
   useEffect(() => {
     let active = true
-    Promise.all([categoriesApi.getAll(), productsApi.getAll({ sort: 'featured' })])
+    Promise.all([categoriesApi.getAll(), productsApi.getAll({ sort: 'newest' })])
       .then(([nextCategories, nextProducts]) => {
         if (!active) return
         setCategories(nextCategories)
@@ -58,7 +28,19 @@ function Home() {
     return () => {
       active = false
     }
-  }, [toast])
+  }, [location.key, toast])
+
+  const newestFirst = (first, second) =>
+    (Date.parse(second.createdAt || '') || 0) - (Date.parse(first.createdAt || '') || 0)
+  const newArrivals = [...products].sort(newestFirst).slice(0, 5)
+  const featuredProducts = products
+    .filter((product) => product.featured)
+    .sort(newestFirst)
+    .slice(0, 5)
+  const deliveryOptions = (storeSettings?.timeSlots || [])
+    .filter((slot) => typeof slot === 'string' || (slot && slot.active !== false))
+    .map((slot) => typeof slot === 'string' ? slot : slot.name)
+    .filter(Boolean)
 
   return (
     <div className="space-y-12 sm:space-y-16">
@@ -108,7 +90,11 @@ function Home() {
             )}
             <div className="absolute bottom-3 left-3 flex w-max max-w-[calc(100%-1.5rem)] items-center gap-2 rounded-2xl border border-white/70 bg-white px-4 py-3 text-sm font-bold text-[#0E532B] shadow-xl sm:bottom-4 sm:left-4 sm:max-w-none">
               <Zap aria-hidden="true" size={18} className="shrink-0 fill-[#F04E00] text-[#F04E00]" />
-              <span>30-Min Delivery in Addis Ababa</span>
+              <span className="truncate">
+                {deliveryOptions.length > 0
+                  ? deliveryOptions.join(' • ')
+                  : 'Delivery options unavailable'}
+              </span>
             </div>
           </div>
         </div>
@@ -127,53 +113,43 @@ function Home() {
             View all <ArrowRight aria-hidden="true" size={16} />
           </Link>
         </div>
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
-          {categories.map((categoryRecord) => {
-            const category = categoryRecord.name
-            const aliases = {
-              Bakery: 'Bakery & Bread',
-              'Meat & Poultry': 'Meat & Seafood',
-              'Pantry Staples': 'Pantry & Grains',
-              Beverages: 'Beverages & Juice',
-              Snacks: 'Snacks & Nuts',
-            }
-            const details = categoryDetails[category] || categoryDetails[aliases[category]] || {
-              image: categoryRecord.image || '',
-              count: categoryRecord._count?.products || 0,
-            }
-            return (
-              <Link
-                key={categoryRecord.id}
-                to={`/shop?category=${encodeURIComponent(categoryRecord.slug)}`}
-                className="group overflow-hidden rounded-2xl border border-slate-100 bg-white shadow-sm transition hover:-translate-y-0.5 hover:border-emerald-200 hover:shadow-md"
-              >
-                <div className="relative h-24 overflow-hidden bg-emerald-50">
-                  <img
-                    src={details.image}
-                    alt=""
-                    loading="lazy"
-                    className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
-                  />
-                  <span className="absolute right-2 top-2 rounded-full bg-white/95 px-2 py-1 text-[10px] font-bold text-[#0E532B] shadow-sm">
-                    {categoryRecord._count?.products ?? details.count} Items
+        {categories.length > 0 ? (
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
+            {categories.map((categoryRecord) => {
+              const category = categoryRecord.name
+              return (
+                <Link
+                  key={categoryRecord.id}
+                  to={`/shop?category=${encodeURIComponent(categoryRecord.slug)}`}
+                  className="group overflow-hidden rounded-2xl border border-slate-100 bg-white shadow-sm transition hover:-translate-y-0.5 hover:border-emerald-200 hover:shadow-md"
+                >
+                  <div className="relative h-24 overflow-hidden bg-emerald-50">
+                    <ImageWithFallback
+                      src={categoryRecord.image}
+                      alt=""
+                      className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+                    />
+                    <span className="absolute right-2 top-2 rounded-full bg-white/95 px-2 py-1 text-[10px] font-bold text-[#0E532B] shadow-sm">
+                      {categoryRecord._count?.products ?? 0} Items
+                    </span>
+                  </div>
+                  <span className="block p-3 text-left text-sm font-semibold text-slate-800">
+                    {category}
                   </span>
-                </div>
-                <span className="block p-3 text-left text-sm font-semibold text-slate-800">
-                  {category}
-                </span>
-              </Link>
-            )
-          })}
-        </div>
+                </Link>
+              )
+            })}
+          </div>
+        ) : (
+          <p className="text-sm text-slate-500">No categories yet.</p>
+        )}
       </section>
 
       <section>
         <div className="mb-5 flex items-end justify-between gap-4">
           <div>
-            <p className="text-sm font-semibold text-emerald-700">Picked for you</p>
-            <h2 className="mt-1 text-2xl font-bold text-slate-900">
-              Trending & fresh
-            </h2>
+            <p className="text-sm font-semibold text-emerald-700">Just added to the store</p>
+            <h2 className="mt-1 text-2xl font-bold text-slate-900">New Arrivals</h2>
           </div>
           <Link
             to="/shop"
@@ -183,12 +159,35 @@ function Home() {
           </Link>
         </div>
         <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-          {products
-            .filter((product) => product.stock > 0)
-            .slice(0, 5)
-            .map((product) => (
-              <ProductCard key={product.id} product={product} />
-            ))}
+          {newArrivals.map((product) => (
+            <ProductCard key={product.id} product={product} />
+          ))}
+          {newArrivals.length === 0 && (
+            <p className="text-sm text-slate-500">No products yet.</p>
+          )}
+        </div>
+      </section>
+
+      <section>
+        <div className="mb-5 flex items-end justify-between gap-4">
+          <div>
+            <p className="text-sm font-semibold text-emerald-700">Picked by our team</p>
+            <h2 className="mt-1 text-2xl font-bold text-slate-900">Featured Products</h2>
+          </div>
+          <Link
+            to="/shop"
+            className="inline-flex items-center gap-1 text-sm font-semibold text-emerald-700 hover:text-emerald-800"
+          >
+            Shop all <ArrowRight aria-hidden="true" size={16} />
+          </Link>
+        </div>
+        <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+          {featuredProducts.map((product) => (
+            <ProductCard key={product.id} product={product} />
+          ))}
+          {featuredProducts.length === 0 && (
+            <p className="text-sm text-slate-500">No featured products yet.</p>
+          )}
         </div>
       </section>
 
@@ -215,7 +214,9 @@ function Home() {
             Delivery made easy
           </p>
           <h2 className="mt-2 text-2xl font-bold text-slate-900">
-            Free delivery on orders over 500 ETB
+            {storeSettings
+              ? `Free delivery on orders over ${formatCurrency(storeSettings.freeDeliveryThreshold)}`
+              : 'Delivery information unavailable'}
           </h2>
           <p className="mt-2 text-slate-700">
             Stock up on the things you love and we&apos;ll bring them to you.

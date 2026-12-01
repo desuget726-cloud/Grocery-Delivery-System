@@ -7,6 +7,7 @@ const router = express.Router()
 
 router.post('/register', asyncHandler(controller.register))
 router.post('/login', asyncHandler(controller.login))
+router.post('/logout', authMiddleware, asyncHandler(controller.logout))
 router.get('/me', authMiddleware, asyncHandler(controller.me))
 router.put('/profile', authMiddleware, asyncHandler(controller.updateProfile))
 router.put('/change-password', authMiddleware, asyncHandler(controller.changePassword))

@@ -1,4 +1,5 @@
 import {
+  Check,
   Bike,
   CalendarDays,
   CreditCard,
@@ -13,7 +14,7 @@ import {
   Users,
 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { AdminPageHeader, Modal } from '../../components/admin/AdminUI.jsx'
 import { useLanguage } from '../../context/LanguageContext.jsx'
 import { useToast } from '../../context/ToastContext.jsx'
@@ -32,136 +33,145 @@ const statusTabs = [
 
 const statusColors = {
   Placed: 'bg-orange-50 text-[#F04E00]',
-  Processing: 'bg-blue-50 text-[#0B4B8C]',
+  Confirm: 'bg-blue-50 text-[#0B4B8C]',
+  Packed: 'bg-blue-50 text-[#0B4B8C]',
   'On The Way': 'bg-blue-50 text-[#0B4B8C]',
   Delivered: 'bg-blue-50 text-[#0B4B8C]',
   Canceled: 'bg-orange-50 text-[#F04E00]',
 }
 
-const orderStatuses = statusTabs.slice(1).map(({ label }) => label)
-
-const hoursAgo = (hours) =>
-  new Date(Date.now() - hours * 60 * 60 * 1000).toISOString()
-
-const initialOrders = [
-  {
-    id: 'GDS-1056',
-    customerName: 'Hana Tesfaye',
-    customerPhone: '+251 911 234 567',
-    date: hoursAgo(1),
-    status: 'Placed',
-    total: 1285,
-    deliveryStaff: '',
-    deliveryAddress: 'Bole, near Friendship Square, Addis Ababa',
-    paymentMethod: 'Cash on Delivery',
-    items: [
-      { id: 'injera', name: 'Fresh Sourdough Injera', unit: 'Pack of 5', price: 180, quantity: 2 },
-      { id: 'tomatoes', name: 'Roma Tomatoes', unit: '1 kg', price: 95, quantity: 3 },
-      { id: 'coffee', name: 'Yirgacheffe Coffee', unit: '500 g', price: 420, quantity: 1 },
-    ],
-  },
-  {
-    id: 'GDS-1057',
-    customerName: 'Abebe Kebede',
-    customerPhone: '+251 922 345 678',
-    date: hoursAgo(2),
-    status: 'Processing',
-    total: 2140,
-    deliveryStaff: 'Dawit Tadesse',
-    deliveryAddress: 'Kazanchis, Guinea Conakry Street, Addis Ababa',
-    paymentMethod: 'Telebirr',
-    items: [
-      { id: 'teff', name: 'White Teff Flour', unit: '2 kg', price: 720, quantity: 2 },
-      { id: 'honey', name: 'Highland Honey', unit: '500 g', price: 350, quantity: 2 },
-    ],
-  },
-  {
-    id: 'GDS-1058',
-    customerName: 'Selamawit Bekele',
-    customerPhone: '+251 933 456 789',
-    date: hoursAgo(4),
-    status: 'On The Way',
-    total: 890,
-    deliveryStaff: 'Yonas Girma',
-    deliveryAddress: 'Piassa, near St. George Cathedral, Addis Ababa',
-    paymentMethod: 'Cash on Delivery',
-    items: [
-      { id: 'bananas', name: 'Ripe Bananas', unit: '1 kg', price: 160, quantity: 2 },
-      { id: 'avocado', name: 'Fresh Avocados', unit: 'Each', price: 75, quantity: 4 },
-    ],
-  },
-  {
-    id: 'GDS-1059',
-    customerName: 'Dawit Mekonnen',
-    customerPhone: '+251 944 567 890',
-    date: hoursAgo(6),
-    status: 'Delivered',
-    total: 1560,
-    deliveryStaff: 'Biniyam Alemu',
-    deliveryAddress: 'Megenagna, CMC Road, Addis Ababa',
-    paymentMethod: 'Card',
-    items: [
-      { id: 'eggs', name: 'Farm Fresh Eggs', unit: 'Tray of 30', price: 650, quantity: 1 },
-      { id: 'milk', name: 'Fresh Whole Milk', unit: '1 litre', price: 110, quantity: 4 },
-      { id: 'spinach', name: 'Fresh Spinach', unit: 'Bunch', price: 85, quantity: 2 },
-    ],
-  },
-  {
-    id: 'GDS-1060',
-    customerName: 'Mekdes Alemu',
-    customerPhone: '+251 955 678 901',
-    date: hoursAgo(28),
-    status: 'Canceled',
-    total: 675,
-    deliveryStaff: '',
-    deliveryAddress: 'Sar Bet, Old Airport Road, Addis Ababa',
-    paymentMethod: 'Cash on Delivery',
-    items: [
-      { id: 'onions', name: 'Red Onions', unit: '1 kg', price: 110, quantity: 2 },
-      { id: 'potatoes', name: 'Local Potatoes', unit: '2 kg', price: 145, quantity: 2 },
-    ],
-  },
-  {
-    id: 'GDS-1061',
-    customerName: 'Yonas Girma',
-    customerPhone: '+251 966 789 012',
-    date: hoursAgo(8),
-    status: 'Processing',
-    total: 1120,
-    deliveryStaff: '',
-    deliveryAddress: 'Lideta, near Mexico Square, Addis Ababa',
-    paymentMethod: 'Telebirr',
-    items: [
-      { id: 'lentils', name: 'Red Lentils', unit: '1 kg', price: 210, quantity: 2 },
-      { id: 'oil', name: 'Sunflower Cooking Oil', unit: '1 litre', price: 350, quantity: 2 },
-    ],
-  },
-  {
-    id: 'GDS-1062',
-    customerName: 'Rahel Worku',
-    customerPhone: '+251 977 890 123',
-    date: hoursAgo(30),
-    status: 'Placed',
-    total: 740,
-    deliveryStaff: '',
-    deliveryAddress: 'Kirkos, Africa Avenue, Addis Ababa',
-    paymentMethod: 'Cash on Delivery',
-    items: [
-      { id: 'mangoes', name: 'Seasonal Mangoes', unit: '1 kg', price: 220, quantity: 2 },
-      { id: 'carrots', name: 'Fresh Carrots', unit: '1 kg', price: 150, quantity: 2 },
-    ],
-  },
+const orderStatusLabels = {
+  PLACED: 'Placed',
+  CONFIRMED: 'Confirm',
+  PACKED: 'Packed',
+  OUT_FOR_DELIVERY: 'On The Way',
+  DELIVERED: 'Delivered',
+  CANCELED: 'Canceled',
+}
+const orderStatusFilterKeys = {
+  PLACED: 'placed',
+  CONFIRMED: 'processing',
+  PACKED: 'processing',
+  OUT_FOR_DELIVERY: 'on_the_way',
+  DELIVERED: 'delivered',
+  CANCELED: 'canceled',
+}
+const assignableOrderStatuses = new Set(['PLACED', 'CONFIRMED', 'PACKED', 'OUT_FOR_DELIVERY', 'DELIVERED'])
+const orderStatusOptions = [
+  { value: 'PLACED', label: 'Placed' },
+  { value: 'CONFIRMED', label: 'Confirm' },
+  { value: 'PACKED', label: 'Packed' },
+  { value: 'OUT_FOR_DELIVERY', label: 'On The Way' },
+  { value: 'DELIVERED', label: 'Delivered' },
+  { value: 'CANCELED', label: 'Canceled' },
 ]
+
+function normalizeAdminOrder(order) {
+  return {
+    ...order,
+    deliveryStaff: order.rider?.id || '',
+    deliveryStaffName: order.rider?.fullName || '',
+    customerPhone: order.customerPhone || order.address?.phone || '',
+    deliveryAddress: [order.deliveryZone, order.deliveryStreet].filter(Boolean).join(', '),
+    status: orderStatusLabels[order.orderStatus] || order.status,
+  }
+}
+
+function RiderAssignmentModal({ order, riders, isSaving, onClose, onAssign, onUnassign, onAddRider }) {
+  const { t } = useLanguage()
+
+  return (
+    <Modal
+      title={`Rider assignment · ${order.id}`}
+      onClose={onClose}
+      size="max-w-lg"
+    >
+      <div className="space-y-4">
+        <div>
+          <p className="text-sm font-semibold text-slate-800">
+            {order.deliveryStaffName ? 'Currently assigned' : 'No rider assigned'}
+          </p>
+          {order.deliveryStaffName && (
+            <p className="mt-1 text-sm text-slate-500">{order.deliveryStaffName}</p>
+          )}
+          {order.orderStatus === 'DELIVERED' && (
+            <p className="mt-1 text-xs text-slate-500">
+              Delivered order · rider assignment can be overridden
+            </p>
+          )}
+        </div>
+
+        <div className="max-h-72 space-y-2 overflow-y-auto">
+          {riders.length ? riders.map((rider) => {
+            const isCurrent = rider.id === order.deliveryStaff
+            return (
+              <button
+                key={rider.id}
+                type="button"
+                disabled={isSaving || isCurrent}
+                aria-pressed={isCurrent}
+                onClick={() => onAssign(rider.id)}
+                className="flex w-full items-center justify-between gap-3 rounded-xl border border-gray-200 px-3.5 py-3 text-left transition hover:border-[#1E8E3E] hover:bg-emerald-50/50 disabled:cursor-default disabled:bg-emerald-50/60"
+              >
+                <span className="min-w-0">
+                  <span className="block truncate text-sm font-semibold text-slate-800">{rider.name}</span>
+                  <span className="mt-1 inline-flex items-center gap-1.5 text-xs text-slate-500">
+                    <Phone aria-hidden="true" size={12} />
+                    {rider.phone || 'Phone not listed'}
+                  </span>
+                </span>
+                <span className="flex shrink-0 items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-700">
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" />
+                    {t('common.active')}
+                  </span>
+                  {isCurrent && <Check aria-label="Currently assigned" size={16} className="text-[#1E8E3E]" />}
+                </span>
+              </button>
+            )
+          }) : (
+            <p className="rounded-xl border border-dashed border-gray-200 px-4 py-6 text-center text-sm text-slate-500">
+              No active delivery riders are available.
+            </p>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-gray-100 pt-4">
+          {order.deliveryStaff ? (
+            <button
+              type="button"
+              disabled={isSaving}
+              onClick={onUnassign}
+              className="rounded-lg px-3 py-2 text-sm font-semibold text-red-700 transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Unassign Rider
+            </button>
+          ) : <span />}
+          <button
+            type="button"
+            onClick={onAddRider}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#0E532B] px-3.5 py-2 text-sm font-semibold text-white transition hover:bg-[#1E8E3E]"
+          >
+            + Add New Rider
+          </button>
+        </div>
+      </div>
+    </Modal>
+  )
+}
 
 function Orders() {
   const { t } = useLanguage()
   const toast = useToast()
-  const [orders, setOrders] = useState(initialOrders)
+  const navigate = useNavigate()
+  const [orders, setOrders] = useState([])
   const [riders, setRiders] = useState([])
   const [searchParams, setSearchParams] = useSearchParams()
   const [search, setSearch] = useState('')
   const [unassignedOnly, setUnassignedOnly] = useState(false)
   const [selectedOrderId, setSelectedOrderId] = useState(null)
+  const [riderAssignmentOrderId, setRiderAssignmentOrderId] = useState(null)
+  const [isSavingRiderAssignment, setIsSavingRiderAssignment] = useState(false)
   const requestedStatus = searchParams.get('status') ?? 'all'
   const selectedStatus = statusTabs.some(({ value }) => value === requestedStatus)
     ? requestedStatus
@@ -169,25 +179,16 @@ function Orders() {
 
   useEffect(() => {
     let active = true
-    Promise.all([ordersApi.getAll(), deliveryStaffApi.getAll()])
+    Promise.all([ordersApi.getAll(), deliveryStaffApi.getAll({ status: 'ACTIVE' })])
       .then(([nextOrders, staffResponse]) => {
         if (!active) return
-        setOrders(nextOrders.map((order) => ({
-          ...order,
-          deliveryStaff: order.rider?.id || '',
-          deliveryStaffName: order.rider?.fullName || '',
-          customerPhone: order.customerPhone || order.address?.phone || '',
-          deliveryAddress: [order.deliveryZone, order.deliveryStreet].filter(Boolean).join(', '),
-          status: order.status === 'Confirmed' || order.status === 'Packed'
-            ? 'Processing'
-            : order.status === 'Out for Delivery'
-              ? 'On The Way'
-              : order.status,
-        })))
+        setOrders(nextOrders.map(normalizeAdminOrder))
         setRiders((staffResponse.data.users || []).map((rider) => ({
           id: rider.id,
           name: rider.fullName,
-          available: rider.status === 'ACTIVE',
+          phone: rider.phone || '',
+          status: rider.status,
+          available: true,
         })))
       })
       .catch((error) => toast.error(getApiErrorMessage(error, 'Could not load orders and delivery staff.')))
@@ -208,12 +209,7 @@ function Orders() {
       [...orders]
         .filter((order) => {
           if (selectedStatus === 'all') return true
-          const statusKey = order.status === 'Processing'
-            ? 'processing'
-            : order.status === 'On The Way'
-              ? 'on_the_way'
-              : order.status.toLowerCase().replaceAll(' ', '_')
-          return statusKey === selectedStatus
+          return orderStatusFilterKeys[order.orderStatus] === selectedStatus
         })
         .filter((order) => !unassignedOnly || !order.deliveryStaff)
         .filter((order) => {
@@ -241,7 +237,7 @@ function Orders() {
     const order = orders.find((item) => item.id === orderId)
     if (!order) {
       toast.error('The selected order could not be found.')
-      return
+      return false
     }
     try {
       let updatedOrder
@@ -249,30 +245,16 @@ function Orders() {
         const { data } = await ordersApi.assignRider(orderId, update.deliveryStaff)
         updatedOrder = data.order
       } else if ('status' in update) {
-        const backendStatuses = {
-          Placed: 'CONFIRMED',
-          Processing: order.orderStatus === 'CONFIRMED' ? 'PACKED' : 'CONFIRMED',
-          'On The Way': 'OUT_FOR_DELIVERY',
-        }
-        const { data } = await ordersApi.updateStatus(orderId, backendStatuses[update.status])
+        const { data } = await ordersApi.updateStatus(orderId, update.status)
         updatedOrder = data.order
       }
       if (updatedOrder) {
-        const normalized = {
-          ...updatedOrder,
-          deliveryStaff: updatedOrder.rider?.id || update.deliveryStaff || '',
-          deliveryStaffName: updatedOrder.rider?.fullName || '',
-          status: updatedOrder.status === 'Confirmed' || updatedOrder.status === 'Packed'
-            ? 'Processing'
-            : updatedOrder.status === 'Out for Delivery'
-              ? 'On The Way'
-              : updatedOrder.status,
-        }
+        const normalized = normalizeAdminOrder({ ...order, ...updatedOrder })
         setOrders((current) => current.map((item) => item.id === orderId ? { ...item, ...normalized } : item))
       }
     } catch (error) {
       toast.error(getApiErrorMessage(error, 'Could not update this order.'))
-      return
+      return false
     }
     if ('deliveryStaff' in update) {
       const rider = riders.find((item) => item.id === update.deliveryStaff)
@@ -280,9 +262,11 @@ function Orders() {
         action: 'Assigned delivery staff',
         category: 'Administration',
         resource: order.id,
-        details: rider ? rider.name : 'Assignment cleared',
+        details: rider
+          ? `${order.deliveryStaffName || 'Unassigned'} -> ${rider.name}`
+          : 'Rider unassigned',
       })
-      toast.success(rider ? `${rider.name} assigned to ${order.id}.` : `Rider assignment updated for ${order.id}.`)
+      toast.success(rider ? `${rider.name} assigned to ${order.id}.` : `${order.id} is now unassigned.`)
     } else if ('status' in update) {
       logAuditEvent({
         action: 'Updated order status',
@@ -292,6 +276,24 @@ function Orders() {
       })
       toast.success(`${order.id} status updated to ${update.status}.`)
     }
+    return true
+  }
+
+  const saveRiderAssignment = async (riderId) => {
+    if (!riderAssignmentOrderId) return
+    setIsSavingRiderAssignment(true)
+    let saved
+    try {
+      saved = await updateOrder(riderAssignmentOrderId, { deliveryStaff: riderId })
+    } finally {
+      setIsSavingRiderAssignment(false)
+    }
+    if (saved) setRiderAssignmentOrderId(null)
+  }
+
+  const openAddRider = () => {
+    setRiderAssignmentOrderId(null)
+    navigate('/admin/delivery-staff', { state: { quickCreateAction: 'add-rider' } })
   }
 
   const selectStatus = (status) => {
@@ -355,8 +357,7 @@ function Orders() {
               value === 'all'
                 ? orders.length
                 : orders.filter(
-                    (order) =>
-                      order.status.toLowerCase().replaceAll(' ', '_') === value,
+                    (order) => orderStatusFilterKeys[order.orderStatus] === value,
                   ).length
             const active = selectedStatus === value
 
@@ -454,37 +455,32 @@ function Orders() {
                     {formatCurrency(order.total)}
                   </td>
                   <td className="px-4 py-4">
-                    <label className="sr-only" htmlFor={`rider-${order.id}`}>
-                      {t('orders.assignRider')} {order.id}
-                    </label>
-                    <div className="relative">
-                      <Truck
-                        aria-hidden="true"
-                        size={15}
-                        className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[#1E8E3E]"
-                      />
-                      <select
-                        id={`rider-${order.id}`}
-                        value={order.deliveryStaff}
-                        onChange={(event) =>
-                          updateOrder(order.id, { deliveryStaff: event.target.value })
-                        }
-                        className={`max-w-48 appearance-none rounded-lg border py-2 pl-8 pr-7 text-xs font-medium outline-none focus:border-[#1E8E3E] focus:ring-2 focus:ring-[#1E8E3E]/15 ${
+                    {assignableOrderStatuses.has(order.orderStatus) ? (
+                      <button
+                        type="button"
+                        aria-label={`${order.orderStatus === 'DELIVERED' ? 'View or override rider for' : 'Assign rider for'} ${order.id}`}
+                        onClick={() => setRiderAssignmentOrderId(order.id)}
+                        className={`flex min-w-40 items-center gap-2 rounded-lg border px-3 py-2 text-left transition hover:border-[#1E8E3E] hover:bg-emerald-50/60 focus:outline-none focus:ring-2 focus:ring-[#1E8E3E]/20 ${
                           order.deliveryStaff
                             ? 'border-gray-200 bg-white text-slate-700'
                             : 'border-orange-200 bg-orange-50 text-[#C54100]'
                         }`}
                       >
-                        <option value="">
-                          {t(order.deliveryStaff ? 'orders.changeRider' : 'orders.assignRider')}
-                        </option>
-                        {riders.filter((rider) => rider.available).map((rider) => (
-                          <option key={rider.id} value={rider.name}>
-                            {rider.name}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
+                        <Truck aria-hidden="true" size={15} className="shrink-0 text-[#1E8E3E]" />
+                        <span className="min-w-0">
+                          <span className="block truncate text-xs font-semibold">
+                            {order.deliveryStaffName || t('orders.assignRider')}
+                          </span>
+                          {order.orderStatus === 'DELIVERED' && (
+                            <span className="block text-[10px] text-slate-500">View / override</span>
+                          )}
+                        </span>
+                      </button>
+                    ) : (
+                      <span className="text-xs text-slate-500">
+                        {order.deliveryStaffName || 'Unassigned'}
+                      </span>
+                    )}
                   </td>
                   <td className="px-4 py-4">
                     <span
@@ -499,14 +495,16 @@ function Orders() {
                     </label>
                     <select
                       id={`status-${order.id}`}
-                      value={order.status}
+                      value={order.orderStatus}
                       onChange={(event) =>
                         updateOrder(order.id, { status: event.target.value })
                       }
                       className="block max-w-36 rounded-md border border-gray-200 bg-white px-2 py-1 text-xs text-slate-600 outline-none focus:border-[#1E8E3E]"
                     >
-                      {orderStatuses.map((status) => (
-                        <option key={status} value={status}>{t(status)}</option>
+                      {orderStatusOptions.map(({ value, label }) => (
+                        <option key={value} value={value}>
+                          {t(label)}
+                        </option>
                       ))}
                     </select>
                   </td>
@@ -556,13 +554,28 @@ function Orders() {
                   {selectedOrder.customerPhone}
                 </a>
               </div>
-              <span
-                className={`rounded-full px-3 py-1 text-xs font-semibold ${
-                  statusColors[selectedOrder.status] ?? 'bg-slate-100 text-slate-700'
-                }`}
-              >
-                {t(selectedOrder.status)}
-              </span>
+              <div className="flex flex-col items-end gap-2">
+                <span
+                  className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                    statusColors[selectedOrder.status] ?? 'bg-slate-100 text-slate-700'
+                  }`}
+                >
+                  {t(selectedOrder.status)}
+                </span>
+                <label className="sr-only" htmlFor={`detail-status-${selectedOrder.id}`}>
+                  {t('orders.updateOrderStatus')} {selectedOrder.id}
+                </label>
+                <select
+                  id={`detail-status-${selectedOrder.id}`}
+                  value={selectedOrder.orderStatus}
+                  onChange={(event) => updateOrder(selectedOrder.id, { status: event.target.value })}
+                  className="rounded-md border border-gray-200 bg-white px-2 py-1 text-xs text-slate-600 outline-none focus:border-[#1E8E3E]"
+                >
+                  {orderStatusOptions.map(({ value, label }) => (
+                    <option key={value} value={value}>{t(label)}</option>
+                  ))}
+                </select>
+              </div>
             </div>
 
             <section>
@@ -619,6 +632,17 @@ function Orders() {
             </div>
           </div>
         </Modal>
+      )}
+      {orders.find((order) => order.id === riderAssignmentOrderId) && (
+        <RiderAssignmentModal
+          order={orders.find((order) => order.id === riderAssignmentOrderId)}
+          riders={riders.filter((rider) => rider.status === 'ACTIVE')}
+          isSaving={isSavingRiderAssignment}
+          onClose={() => setRiderAssignmentOrderId(null)}
+          onAssign={saveRiderAssignment}
+          onUnassign={() => saveRiderAssignment(null)}
+          onAddRider={openAddRider}
+        />
       )}
     </div>
   )

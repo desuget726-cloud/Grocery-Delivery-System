@@ -12,7 +12,8 @@ import {
   UsersRound,
   WandSparkles,
 } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { startTransition, useCallback, useEffect, useMemo, useState } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { AdminPageHeader, Modal } from '../../components/admin/AdminUI.jsx'
 import { useLanguage } from '../../context/LanguageContext.jsx'
 import { useToast } from '../../context/ToastContext.jsx'
@@ -131,6 +132,8 @@ function ActiveSwitch({ coupon, onToggle, compact = false }) {
 function Coupons() {
   const { t } = useLanguage()
   const toast = useToast()
+  const location = useLocation()
+  const navigate = useNavigate()
   const [coupons, setCoupons] = useState([])
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState('All')
@@ -188,12 +191,21 @@ function Coupons() {
     })
   }, [coupons, search, statusFilter, today])
 
-  const openCreateModal = () => {
+  const openCreateModal = useCallback(() => {
     setEditingCoupon(null)
     setDraft({ ...emptyCoupon, startDate: dateOffset(0), expiryDate: dateOffset(14) })
     setFormError('')
     setModalOpen(true)
-  }
+  }, [])
+
+  useEffect(() => {
+    if (location.state?.quickCreateAction !== 'create-coupon') return
+    if (!modalOpen) startTransition(openCreateModal)
+    navigate(
+      { pathname: location.pathname, search: location.search, hash: location.hash },
+      { replace: true, state: null },
+    )
+  }, [location.hash, location.pathname, location.search, location.state, navigate, openCreateModal, modalOpen])
 
   const openEditModal = (coupon) => {
     setEditingCoupon(coupon)

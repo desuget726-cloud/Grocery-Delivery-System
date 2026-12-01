@@ -20,128 +20,17 @@ import { useLanguage } from '../../context/LanguageContext.jsx'
 import { useToast } from '../../context/ToastContext.jsx'
 import { logAuditEvent } from '../../services/auditLog.js'
 import { categories as categoriesApi, getApiErrorMessage } from '../../services/api.js'
-import formatCurrency from '../../utils/formatCurrency.js'
-
-const initialCategories = [
-  {
-    id: 'grocery-fruits-vegetables',
-    name: 'Fruits & Vegetables',
-    slug: 'fruits-vegetables',
-    description: 'Fresh-picked local produce, leafy greens, and everyday favorites.',
-    image: 'https://images.unsplash.com/photo-1542838132-92c53300491e?auto=format&fit=crop&w=1200&q=85',
-    productCount: 24,
-    weeklySales: 58500,
-    order: 1,
-    active: true,
-    featured: true,
-    tags: ['Local produce', 'Organic', 'Seasonal'],
-  },
-  {
-    id: 'grocery-dairy-eggs',
-    name: 'Dairy & Eggs',
-    slug: 'dairy-eggs',
-    description: 'Farm-fresh milk, cultured dairy, butter, and free-range eggs.',
-    image: 'https://images.unsplash.com/photo-1550583724-b2692b85b150?auto=format&fit=crop&w=1200&q=85',
-    productCount: 18,
-    weeklySales: 36200,
-    order: 2,
-    active: true,
-    featured: false,
-    tags: ['Farm fresh', 'Chilled', 'Everyday'],
-  },
-  {
-    id: 'grocery-bakery-bread',
-    name: 'Bakery & Bread',
-    slug: 'bakery-bread',
-    description: 'Oven-fresh loaves, rolls, pastries, and traditional bakes.',
-    image: 'https://images.unsplash.com/photo-1509440159596-0249088772ff?auto=format&fit=crop&w=1200&q=85',
-    productCount: 14,
-    weeklySales: 28750,
-    order: 3,
-    active: true,
-    featured: false,
-    tags: ['Baked today', 'Artisan', 'Local'],
-  },
-  {
-    id: 'grocery-meat-seafood',
-    name: 'Meat & Seafood',
-    slug: 'meat-seafood',
-    description: 'Quality cuts and fresh seafood, prepared with care.',
-    image: 'https://images.unsplash.com/photo-1607623814075-e51df1bdc82f?auto=format&fit=crop&w=1200&q=85',
-    productCount: 12,
-    weeklySales: 42100,
-    order: 4,
-    active: true,
-    featured: false,
-    tags: ['Fresh cuts', 'Protein', 'Chilled'],
-  },
-  {
-    id: 'grocery-pantry-grains',
-    name: 'Pantry & Grains (Teff, Pasta, Oil)',
-    slug: 'pantry-grains',
-    description: 'Kitchen staples, Ethiopian teff, grains, pasta, and cooking oils.',
-    image: 'https://images.unsplash.com/photo-1586201375761-83865001e31c?auto=format&fit=crop&w=1200&q=85',
-    productCount: 30,
-    weeklySales: 51800,
-    order: 5,
-    active: true,
-    featured: true,
-    tags: ['Teff & grains', 'Cooking oil', 'Essentials'],
-  },
-  {
-    id: 'grocery-snacks-nuts',
-    name: 'Snacks & Nuts',
-    slug: 'snacks-nuts',
-    description: 'A little something for every break, from nuts to crunchy bites.',
-    image: 'https://images.unsplash.com/photo-1558961363-fa8fdf82db35?auto=format&fit=crop&w=1200&q=85',
-    productCount: 16,
-    weeklySales: 21400,
-    order: 6,
-    active: true,
-    featured: false,
-    tags: ['On the go', 'Nuts', 'Treats'],
-  },
-  {
-    id: 'grocery-beverages-juice',
-    name: 'Beverages & Juice',
-    slug: 'beverages-juice',
-    description: 'Refreshing juices, bottled drinks, coffee, and tea.',
-    image: 'https://images.unsplash.com/photo-1600271886742-f049cd451bba?auto=format&fit=crop&w=1200&q=85',
-    productCount: 20,
-    weeklySales: 32800,
-    order: 7,
-    active: true,
-    featured: false,
-    tags: ['Juice', 'Coffee & tea', 'Refresh'],
-  },
-  {
-    id: 'grocery-spices-herbs',
-    name: 'Spices & Herbs',
-    slug: 'spices-herbs',
-    description: 'Fragrant spices, fresh herbs, and blends for bold flavor.',
-    image: 'https://images.unsplash.com/photo-1596040033229-a9821ebd058d?auto=format&fit=crop&w=1200&q=85',
-    productCount: 15,
-    weeklySales: 19500,
-    order: 8,
-    active: false,
-    featured: false,
-    tags: ['Ethiopian spices', 'Fresh herbs', 'Seasoning'],
-  },
-]
 
 const emptyCategory = {
   name: '',
   description: '',
   image: '',
-  order: String(initialCategories.length + 1),
+  order: '1',
   active: true,
   featured: false,
   productCount: 0,
-  weeklySales: 0,
   tags: [],
 }
-
-const presetImages = initialCategories.slice(0, 6)
 
 const slugify = (value) =>
   value
@@ -159,7 +48,6 @@ function normalizeCategories(items) {
     active: category.isActive,
     featured: category.isFeatured,
     productCount: Number(category._count?.products) || 0,
-    weeklySales: 0,
     tags: [],
   }))
 }
@@ -208,6 +96,7 @@ function Categories() {
   const { t } = useLanguage()
   const toast = useToast()
   const [categories, setCategories] = useState([])
+  const presetImages = categories.filter((category) => category.image).slice(0, 6)
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState('All')
   const [sortBy, setSortBy] = useState('order')
@@ -551,7 +440,6 @@ function Categories() {
                       {category.productCount} {t('products')}
                     </span>
                     <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-[#0E532B]">
-                      ~{formatCurrency(category.weeklySales)}/wk
                     </span>
                   </div>
                   <div className="mt-3 flex min-h-6 flex-wrap gap-1.5">

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   ArrowUpRight,
   BookOpen,
@@ -25,72 +25,9 @@ import {
 import { useLanguage } from '../../context/LanguageContext.jsx'
 import { useToast } from '../../context/ToastContext.jsx'
 import { logAuditEvent } from '../../services/auditLog.js'
+import { api, getApiErrorMessage, settings as settingsApi, support as supportApi } from '../../services/api.js'
+import { useAuth } from '../../context/AuthContext.jsx'
 
-const initialTickets = [
-  {
-    id: 'TKT-104',
-    customer: 'Abebe Kebede',
-    phone: '+251 911 234 567',
-    orderId: 'GDS-2531',
-    subject: 'Missing 1kg Avocados in delivery',
-    status: 'Open',
-    updated: '8 mins ago',
-    messages: [
-      {
-        author: 'Abebe Kebede',
-        time: 'Today, 10:24 AM',
-        text: 'Hello, my order arrived but the 1kg avocados are missing from the bag. Could you please check?',
-      },
-      {
-        author: 'Admin',
-        time: 'Today, 10:32 AM',
-        text: 'Hi Abebe, I’m sorry about the missing item. I’m checking with the packing team now.',
-      },
-    ],
-  },
-  {
-    id: 'TKT-103',
-    customer: 'Selam Tesfaye',
-    phone: '+251 912 345 678',
-    orderId: 'GDS-2532',
-    subject: 'Telebirr charged twice',
-    status: 'In Progress',
-    updated: '22 mins ago',
-    messages: [
-      {
-        author: 'Selam Tesfaye',
-        time: 'Today, 10:02 AM',
-        text: 'I paid with Telebirr and received two debit notifications for the same order.',
-      },
-      {
-        author: 'Admin',
-        time: 'Today, 10:08 AM',
-        text: 'Thanks for letting us know, Selam. We have asked our payments team to verify both transactions.',
-      },
-    ],
-  },
-  {
-    id: 'TKT-102',
-    customer: 'Yared Lemma',
-    phone: '+251 913 456 789',
-    orderId: 'GDS-2528',
-    subject: 'Late delivery by 30 mins',
-    status: 'Resolved',
-    updated: 'Yesterday',
-    messages: [
-      {
-        author: 'Yared Lemma',
-        time: 'Yesterday, 4:18 PM',
-        text: 'My groceries arrived about 30 minutes after the delivery window.',
-      },
-      {
-        author: 'Admin',
-        time: 'Yesterday, 4:35 PM',
-        text: 'Apologies for the delay, Yared. We have shared your feedback with the rider team and added a delivery credit to your account.',
-      },
-    ],
-  },
-]
 
 const ticketFilters = ['All', 'Open', 'In Progress', 'Resolved']
 const tabs = ['Customer Tickets', 'Admin Guides & FAQs', 'System & Contact']
@@ -146,13 +83,6 @@ const faqs = [
   },
 ]
 
-const systemServices = [
-  { nameKey: 'common.storefrontApi', detailKey: 'common.customerAppAndCatalog', status: 'Operational' },
-  { nameKey: 'common.telebirrGateway', detailKey: 'common.mobileMoneyPayments', status: 'Connected' },
-  { nameKey: 'common.cbeBirr', detailKey: 'common.bankPaymentProcessing', status: 'Connected' },
-  { nameKey: 'common.riderFleetSync', detailKey: 'common.dispatchAndRiderUpdates', status: 'Active' },
-]
-
 function initials(name) {
   return name
     .split(/\s+/)
@@ -165,14 +95,65 @@ function initials(name) {
 function Support() {
   const toast = useToast()
   const { t } = useLanguage()
+  const { user } = useAuth()
   const [activeTab, setActiveTab] = useState(tabs[0])
   const [search, setSearch] = useState('')
   const [ticketFilter, setTicketFilter] = useState('All')
-  const [selectedTicketId, setSelectedTicketId] = useState(initialTickets[0].id)
-  const [tickets, setTickets] = useState(initialTickets)
+  const [selectedTicketId, setSelectedTicketId] = useState(null)
+  const [tickets, setTickets] = useState([])
   const [reply, setReply] = useState('')
   const [openFaq, setOpenFaq] = useState(null)
   const [formSubmitted, setFormSubmitted] = useState(false)
+  const [serviceHealth, setServiceHealth] = useState(null)
+  const [storeSettings, setStoreSettings] = useState(null)
+
+  useEffect(() => {
+    let active = true
+    supportApi.getAll()
+      .then(({ data }) => {
+        if (!active) return
+        const nextTickets = (data.tickets || []).map((ticket) => ({
+          recordId: ticket.id,
+          id: ticket.ticketCode,
+          customer: ticket.name,
+          phone: ticket.phone,
+          orderId: ticket.orderCode || '—',
+          subject: ticket.topic,
+          status: ticket.status === 'IN_PROGRESS'
+            ? 'In Progress'
+            : ticket.status === 'RESOLVED'
+              ? 'Resolved'
+              : 'Open',
+          updated: new Date(ticket.createdAt).toLocaleString(),
+          messages: (Array.isArray(ticket.messages) ? ticket.messages : []).map((message) => ({
+            author: message.sender === 'support' ? 'Admin' : ticket.name,
+            time: message.createdAt ? new Date(message.createdAt).toLocaleString() : '',
+            text: message.message,
+          })),
+        }))
+        setTickets(nextTickets)
+        setSelectedTicketId((current) => current || nextTickets[0]?.id || null)
+      })
+      .catch((error) => toast.error(getApiErrorMessage(error, 'Could not load support tickets.')))
+    api.get('/health')
+      .then(({ data }) => {
+        if (active) setServiceHealth(data)
+      })
+      .catch((error) => {
+        if (active) {
+          setServiceHealth({ status: 'unavailable' })
+          toast.error(getApiErrorMessage(error, 'Could not load service health.'))
+        }
+      })
+    settingsApi.getPublic()
+      .then(({ data }) => {
+        if (active) setStoreSettings(data.settings)
+      })
+      .catch((error) => toast.error(getApiErrorMessage(error, 'Could not load store contact settings.')))
+    return () => {
+      active = false
+    }
+  }, [toast])
 
   const normalizedSearch = search.trim().toLowerCase()
   const filteredTickets = useMemo(
@@ -197,79 +178,106 @@ function Support() {
     `${t(faq.questionKey)} ${t(faq.answerKey)}`.toLowerCase().includes(normalizedSearch),
   )
   const openTicketCount = tickets.filter((ticket) => ticket.status !== 'Resolved').length
-
-  const updateTicket = (ticketId, updates) => {
-    setTickets((current) =>
-      current.map((ticket) => (ticket.id === ticketId ? { ...ticket, ...updates } : ticket)),
-    )
+  const resolvedTicketCount = tickets.filter((ticket) => ticket.status === 'Resolved').length
+  const serviceConnected = serviceHealth?.status === 'ok'
+  const gatewayStatus = (name) => {
+    const enabled = storeSettings?.paymentGateways?.[name]
+    return enabled === true ? 'Enabled' : enabled === false ? 'Disabled' : 'Unavailable'
   }
+  const systemServices = [
+    {
+      name: t('common.storefrontApi'),
+      detail: t('common.customerAppAndCatalog'),
+      status: serviceHealth?.status === 'ok' ? 'Connected' : serviceHealth ? 'Unavailable' : 'Checking',
+    },
+    { name: t('common.telebirrGateway'), detail: t('common.mobileMoneyPayments'), status: gatewayStatus('telebirr') },
+    { name: t('common.cbeBirr'), detail: t('common.bankPaymentProcessing'), status: gatewayStatus('cbeBirr') },
+    { name: 'Chapa', detail: 'Card payment processing', status: gatewayStatus('chapa') },
+  ]
 
-  const addAdminMessage = (text) => {
-    if (!selectedTicket || !text.trim()) return
-    const message = {
-      author: 'Admin',
-      time: `Today, ${new Date().toLocaleTimeString('en-ET', {
-        hour: 'numeric',
-        minute: '2-digit',
-      })}`,
-      text: text.trim(),
+  const saveTicket = (ticket) => {
+    const saved = {
+      recordId: ticket.id,
+      id: ticket.ticketCode,
+      customer: ticket.name,
+      phone: ticket.phone,
+      orderId: ticket.orderCode || '—',
+      subject: ticket.topic,
+      status: ticket.status === 'IN_PROGRESS'
+        ? 'In Progress'
+        : ticket.status === 'RESOLVED'
+          ? 'Resolved'
+          : 'Open',
+      updated: new Date(ticket.createdAt).toLocaleString(),
+      messages: (Array.isArray(ticket.messages) ? ticket.messages : []).map((message) => ({
+        author: message.sender === 'support' ? 'Admin' : ticket.name,
+        time: message.createdAt ? new Date(message.createdAt).toLocaleString() : '',
+        text: message.message,
+      })),
     }
-    updateTicket(selectedTicket.id, {
-      messages: [...selectedTicket.messages, message],
-      updated: 'Just now',
-    })
+    setTickets((current) => current.map((item) => item.recordId === saved.recordId ? saved : item))
   }
 
-  const handleReply = (event) => {
+  const handleReply = async (event) => {
     event.preventDefault()
     if (!reply.trim()) {
       toast.error('Write a reply before sending it.')
       return
     }
-    addAdminMessage(reply)
-    if (selectedTicket) {
+    if (!selectedTicket) return
+    try {
+      const { data } = await supportApi.update(selectedTicket.recordId, { message: reply.trim() })
+      saveTicket(data.ticket)
       logAuditEvent({
         action: 'Replied to support ticket',
         category: 'Administration',
         resource: selectedTicket.id,
       })
+      setReply('')
+      toast.success('Support ticket reply sent.')
+    } catch (error) {
+      toast.error(getApiErrorMessage(error, 'Could not send this reply.'))
     }
-    setReply('')
-    toast.success('Support ticket reply sent.')
   }
 
-  const handleResolve = () => {
+  const handleResolve = async () => {
     if (!selectedTicket) return
-    updateTicket(selectedTicket.id, { status: 'Resolved', updated: 'Just now' })
-    logAuditEvent({
-      action: 'Resolved support ticket',
-      category: 'Administration',
-      resource: selectedTicket.id,
-    })
-    toast.success(`${selectedTicket.id} ${t('common.markedAsResolved')}`)
+    try {
+      const { data } = await supportApi.update(selectedTicket.recordId, { status: 'RESOLVED' })
+      saveTicket(data.ticket)
+      logAuditEvent({
+        action: 'Resolved support ticket',
+        category: 'Administration',
+        resource: selectedTicket.id,
+      })
+      toast.success(`${selectedTicket.id} ${t('common.markedAsResolved')}`)
+    } catch (error) {
+      toast.error(getApiErrorMessage(error, 'Could not resolve this ticket.'))
+    }
   }
 
-  const handleCoupon = () => {
-    if (!selectedTicket) return
-    addAdminMessage('I’ve added a 10% apology coupon to your account. We appreciate your patience.')
-    logAuditEvent({
-      action: 'Issued support coupon',
-      category: 'Administration',
-      resource: selectedTicket.id,
-    })
-    toast.success(t('common.apologyCouponSent'))
-  }
-
-  const handleSupportRequest = (event) => {
+  const handleSupportRequest = async (event) => {
     event.preventDefault()
-    const formData = new FormData(event.currentTarget)
+    const form = event.currentTarget
+    const formData = new FormData(form)
     if (!String(formData.get('subject') || '').trim() || String(formData.get('description') || '').trim().length < 10) {
       toast.error('Enter a subject and a more detailed support request.')
       return
     }
-    setFormSubmitted(true)
-    event.currentTarget.reset()
-    toast.success(t('common.supportRequestSubmitted'))
+    try {
+      await supportApi.create({
+        name: user?.fullName,
+        email: user?.email,
+        phone: String(formData.get('phone') || '').trim(),
+        topic: String(formData.get('subject')).trim(),
+        message: String(formData.get('description')).trim(),
+      })
+      setFormSubmitted(true)
+      form.reset()
+      toast.success(t('common.supportRequestSubmitted'))
+    } catch (error) {
+      toast.error(getApiErrorMessage(error, 'Could not submit the support request.'))
+    }
   }
 
   return (
@@ -327,29 +335,32 @@ function Support() {
         </article>
         <article className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
           <p className="text-sm font-medium text-slate-500">{t('common.avgResponseTime')}</p>
-          <p className="mt-3 text-2xl font-bold text-[#0E532B]">14 {t('common.minutes')}</p>
-          <p className="mt-1 text-xs text-slate-500">{t('common.acrossActiveSupportTickets')}</p>
+          <p className="mt-3 text-2xl font-bold text-[#0E532B]">No records yet</p>
+          <p className="mt-1 text-xs text-slate-500">Response times are not stored yet.</p>
         </article>
         <article className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
           <div className="flex items-center justify-between gap-2">
-            <p className="text-sm font-medium text-slate-500">{t('common.resolvedThisWeek')}</p>
-            <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-[#1E8E3E]">
-              +12%
-            </span>
+            <p className="text-sm font-medium text-slate-500">Resolved tickets</p>
           </div>
-          <p className="mt-3 text-2xl font-bold text-[#0E532B]">28</p>
-          <p className="mt-1 text-xs text-slate-500">{t('common.greatWorkKeepingShoppersHappy')}</p>
+          <p className="mt-3 text-2xl font-bold text-[#0E532B]">{resolvedTicketCount}</p>
+          <p className="mt-1 text-xs text-slate-500">Recorded support tickets marked resolved.</p>
         </article>
         <article className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
           <p className="text-sm font-medium text-slate-500">{t('common.systemStatus')}</p>
-          <p className="mt-3 flex items-center gap-2 text-xl font-bold text-[#0E532B]">
+          <p className={`mt-3 flex items-center gap-2 text-xl font-bold ${serviceConnected ? 'text-[#0E532B]' : 'text-slate-600'}`}>
             <span className="relative flex h-3 w-3">
-              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-60" />
-              <span className="relative inline-flex h-3 w-3 rounded-full bg-[#1E8E3E]" />
+              {serviceConnected && (
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-60" />
+              )}
+              <span className={`relative inline-flex h-3 w-3 rounded-full ${serviceConnected ? 'bg-[#1E8E3E]' : 'bg-slate-400'}`} />
             </span>
-            99.9% {t('operational')}
+            {serviceConnected
+              ? 'Connected'
+              : serviceHealth
+                ? 'Unavailable'
+                : 'Checking'}
           </p>
-          <p className="mt-1 text-xs text-slate-500">{t('common.allServicesRunningNormally')}</p>
+          <p className="mt-1 text-xs text-slate-500">Live API health status.</p>
         </article>
       </section>
 
@@ -558,14 +569,6 @@ function Support() {
                   <div className="mb-3 flex flex-wrap gap-2">
                     <button
                       type="button"
-                      onClick={handleCoupon}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-orange-200 bg-orange-50 px-3 py-2 text-xs font-semibold text-[#F04E00] transition hover:bg-orange-100"
-                    >
-                      <TicketPercent aria-hidden="true" size={15} />
-                      {t('common.sendApologyCoupon')}
-                    </button>
-                    <button
-                      type="button"
                       onClick={handleResolve}
                       disabled={selectedTicket.status === 'Resolved'}
                       className="inline-flex items-center gap-1.5 rounded-lg border border-[#0B4B8C]/30 px-3 py-2 text-xs font-semibold text-[#0B4B8C] transition hover:bg-[#0B4B8C] hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
@@ -712,9 +715,13 @@ function Support() {
                     <p className="mt-1 text-sm text-slate-500">{t('common.liveServiceStatus')}</p>
                   </div>
                 </div>
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-[#1E8E3E]">
-                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#1E8E3E]" />
-                  {t('common.live')}
+                <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold ${
+                  serviceHealth?.status === 'ok' ? 'bg-emerald-50 text-[#1E8E3E]' : 'bg-slate-100 text-slate-600'
+                }`}>
+                  <span className={`h-1.5 w-1.5 rounded-full ${
+                    serviceHealth?.status === 'ok' ? 'bg-[#1E8E3E]' : 'bg-slate-400'
+                  }`} />
+                  {serviceHealth?.status === 'ok' ? 'Connected' : serviceHealth ? 'Unavailable' : 'Checking'}
                 </span>
               </div>
               <div className="divide-y divide-slate-100 rounded-2xl border border-slate-200">
@@ -722,20 +729,30 @@ function Support() {
                   <div key={service.name} className="flex items-center justify-between gap-3 p-4">
                     <div className="flex items-center gap-3">
                       <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-50 text-[#1E8E3E]">
-                        <CheckCircle2 aria-hidden="true" size={18} />
+                        {service.status === 'Connected' || service.status === 'Enabled'
+                          ? <CheckCircle2 aria-hidden="true" size={18} />
+                          : <CircleHelp aria-hidden="true" size={18} />}
                       </span>
                       <div>
-                        <p className="text-sm font-semibold text-slate-800">{t(service.nameKey)}</p>
-                        <p className="mt-0.5 text-xs text-slate-500">{t(service.detailKey)}</p>
+                        <p className="text-sm font-semibold text-slate-800">{service.name}</p>
+                        <p className="mt-0.5 text-xs text-slate-500">{service.detail}</p>
                       </div>
                     </div>
-                    <span className="whitespace-nowrap text-xs font-semibold text-[#1E8E3E]">{t(service.status)}</span>
+                    <span className={`whitespace-nowrap text-xs font-semibold ${
+                      service.status === 'Connected' || service.status === 'Enabled' ? 'text-[#1E8E3E]' : 'text-slate-500'
+                    }`}>{service.status}</span>
                   </div>
                 ))}
               </div>
               <div className="mt-4 flex items-start gap-3 rounded-xl bg-blue-50 p-4 text-sm text-[#0B4B8C]">
                 <ShieldCheck aria-hidden="true" size={18} className="mt-0.5 shrink-0" />
-                <p>{t('common.integrationsHealthy')}</p>
+                <p>
+                  {serviceHealth?.database === 'connected'
+                    ? 'The API is connected to the PostgreSQL database.'
+                    : serviceHealth
+                      ? 'The API database connection is unavailable.'
+                      : 'Checking the API and database connection.'}
+                </p>
               </div>
             </section>
 
@@ -760,17 +777,14 @@ function Support() {
                   />
                 </label>
                 <label className="block">
-                  <span className="mb-1.5 block text-xs font-semibold text-slate-700">{t('common.priority')}</span>
-                  <select
-                    name="priority"
-                    defaultValue="Normal"
-                    className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none focus:border-[#1E8E3E] focus:ring-2 focus:ring-[#1E8E3E]/10"
-                  >
-                    <option>{t('Low')}</option>
-                    <option>{t('Normal')}</option>
-                    <option>{t('High')}</option>
-                    <option>{t('Urgent')}</option>
-                  </select>
+                  <span className="mb-1.5 block text-xs font-semibold text-slate-700">Contact phone</span>
+                  <input
+                    name="phone"
+                    type="tel"
+                    required
+                    defaultValue={user?.phone || ''}
+                    className="h-10 w-full rounded-xl border border-slate-200 px-3 text-sm outline-none transition focus:border-[#1E8E3E] focus:ring-2 focus:ring-[#1E8E3E]/10"
+                  />
                 </label>
                 <label className="block">
                   <span className="mb-1.5 block text-xs font-semibold text-slate-700">{t('common.description')}</span>
@@ -799,7 +813,7 @@ function Support() {
               </div>
               <div className="grid gap-3 sm:grid-cols-2">
                 <a
-                  href="tel:+251912345678"
+                  href={storeSettings?.supportPhone ? `tel:${storeSettings.supportPhone.replace(/\s/g, '')}` : undefined}
                   className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white p-4 transition hover:border-emerald-200 hover:shadow-sm"
                 >
                   <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-50 text-[#1E8E3E]">
@@ -807,12 +821,12 @@ function Support() {
                   </span>
                   <span>
                     <span className="block text-xs text-slate-500">{t('common.callHelpline')}</span>
-                    <span className="mt-0.5 block text-sm font-semibold text-slate-800">+251 912 345 678</span>
+                    <span className="mt-0.5 block text-sm font-semibold text-slate-800">{storeSettings?.supportPhone || 'Not configured'}</span>
                   </span>
                   <Clock3 aria-hidden="true" size={16} className="ml-auto text-slate-400" />
                 </a>
                 <a
-                  href="mailto:support@grocerydelivery.et"
+                  href={storeSettings?.supportEmail ? `mailto:${storeSettings.supportEmail}` : undefined}
                   className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white p-4 transition hover:border-blue-200 hover:shadow-sm"
                 >
                   <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 text-[#0B4B8C]">
@@ -820,7 +834,7 @@ function Support() {
                   </span>
                   <span className="min-w-0">
                     <span className="block text-xs text-slate-500">{t('common.emailSupport')}</span>
-                    <span className="mt-0.5 block truncate text-sm font-semibold text-slate-800">support@grocerydelivery.et</span>
+                    <span className="mt-0.5 block truncate text-sm font-semibold text-slate-800">{storeSettings?.supportEmail || 'Not configured'}</span>
                   </span>
                   <ArrowUpRight aria-hidden="true" size={16} className="ml-auto shrink-0 text-slate-400" />
                 </a>

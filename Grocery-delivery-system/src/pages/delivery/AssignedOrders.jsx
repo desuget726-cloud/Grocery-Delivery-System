@@ -10,7 +10,7 @@ const filters = ['All Active', 'Incoming', 'Accepted', 'Picked Up', 'Out for Del
 function AssignedOrders() {
   const toast = useToast()
   const { t } = useLanguage()
-  const { activeOrders, acceptOrder, advanceOrderStatus, declineOrder } = useDelivery()
+  const { activeOrders, acceptOrder, advanceOrderStatus, declineOrder, loading } = useDelivery()
   const [filter, setFilter] = useState('All Active')
   const [actionError, setActionError] = useState('')
   const visibleDeliveries =
@@ -68,7 +68,9 @@ function AssignedOrders() {
           <article key={delivery.id} className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <p className="text-sm font-extrabold text-[#0B4B8C]">{delivery.id}</p>
+                <p className="text-sm font-extrabold text-[#0B4B8C]">
+                  {delivery.orderCode || delivery.id}
+                </p>
                 <p className="mt-1 flex items-center gap-1.5 text-sm font-semibold text-slate-500">
                   <Navigation aria-hidden="true" size={15} />
                   {[delivery.distance, delivery.eta].filter(Boolean).join(' • ') || 'Addis Ababa'}
@@ -117,10 +119,13 @@ function AssignedOrders() {
                   >
                     {delivery.paymentMethod === 'COD'
                       ? `COD: ${Number(delivery.total).toFixed(2)} ETB`
-                      : 'Paid: Telebirr'}
+                      : `Paid: ${delivery.paymentMethod || 'Online'}`}
                   </span>
-                  <span className="text-sm font-extrabold text-[#0E532B]">
+                  <span className="text-right text-sm font-extrabold text-[#0E532B]">
+                    Order total: {Number(delivery.total).toFixed(2)} ETB
+                    <span className="mt-1 block text-xs font-semibold text-slate-500">
                     +{Number(delivery.deliveryFee).toFixed(2)} ETB
+                    </span>
                   </span>
                 </div>
                 <p className="text-xs font-semibold text-slate-500">
@@ -128,6 +133,33 @@ function AssignedOrders() {
                 </p>
               </div>
             </div>
+
+            <section aria-label="Order items" className="mt-4 rounded-xl border border-slate-100 bg-slate-50 p-4">
+              <div className="mb-2 flex items-center justify-between gap-3">
+                <h2 className="text-xs font-bold uppercase tracking-wide text-slate-500">Order items</h2>
+                <span className="text-xs font-semibold text-slate-500">{delivery.items.length} items</span>
+              </div>
+              <ul className="space-y-1.5">
+                {delivery.items.slice(0, 4).map((item) => (
+                  <li
+                    key={item.orderItemId || item.id}
+                    className="flex items-center justify-between gap-3 text-sm"
+                  >
+                    <span className="min-w-0 truncate text-slate-700">
+                      {item.name} × {item.quantity}
+                    </span>
+                    <span className="shrink-0 font-semibold text-slate-800">
+                      {(Number(item.price) * item.quantity).toFixed(2)} ETB
+                    </span>
+                  </li>
+                ))}
+                {delivery.items.length > 4 && (
+                  <li className="pt-1 text-xs font-semibold text-slate-500">
+                    +{delivery.items.length - 4} more items
+                  </li>
+                )}
+              </ul>
+            </section>
 
             <div className="mt-5 grid grid-cols-2 gap-2">
               <a
@@ -204,7 +236,11 @@ function AssignedOrders() {
           {actionError}
         </p>
       )}
-      {visibleDeliveries.length === 0 && (
+      {loading && visibleDeliveries.length === 0 ? (
+        <p role="status" className="mt-5 rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500">
+          Loading assigned deliveries…
+        </p>
+      ) : visibleDeliveries.length === 0 && (
         <p className="mt-5 rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500">
           No orders match this filter.
         </p>

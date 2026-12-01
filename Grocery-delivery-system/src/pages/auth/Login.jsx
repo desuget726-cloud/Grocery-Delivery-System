@@ -7,30 +7,14 @@ import {
   Mail,
 } from 'lucide-react'
 import { useState } from 'react'
+import { useStoreSettings } from '../../context/StoreSettingsContext.jsx'
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import logo from '../../assets/logo.png'
 import { useAuth } from '../../context/AuthContext.jsx'
 import { useToast } from '../../context/ToastContext.jsx'
 
-const demoAccounts = [
-  {
-    label: 'Customer',
-    email: 'customer@grocery.et',
-    password: 'Customer@123',
-  },
-  {
-    label: 'Delivery',
-    email: 'delivery@grocery.et',
-    password: 'Delivery@123',
-  },
-  {
-    label: 'Admin',
-    email: 'admin@grocery.et',
-    password: 'Admin@123',
-  },
-]
-
 function Login() {
+  const storeSettings = useStoreSettings()
   const toast = useToast()
   const { user, isAuthenticated, loading, login, getRoleRedirectPath } = useAuth()
   const location = useLocation()
@@ -38,6 +22,15 @@ function Login() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
+  const trustLabels = storeSettings
+    ? [
+        ...(storeSettings.timeSlots || []).map((slot) => typeof slot === 'string' ? slot : slot?.name),
+        storeSettings.paymentGateways?.telebirr && 'Telebirr',
+        storeSettings.paymentGateways?.cbeBirr && 'CBE Birr',
+        storeSettings.paymentGateways?.chapa && 'Chapa',
+        storeSettings.paymentGateways?.cashOnDelivery && 'Cash on delivery',
+      ].filter(Boolean)
+    : []
   const [rememberMe, setRememberMe] = useState(false)
   const [errorMessage, setErrorMessage] = useState('')
   const [heroImageFailed, setHeroImageFailed] = useState(false)
@@ -70,12 +63,6 @@ function Login() {
     const message = `${provider} sign-in is not connected yet. Use your email and password.`
     setErrorMessage(message)
     toast.error(message)
-  }
-
-  const fillDemoCredentials = ({ email: demoEmail, password: demoPassword }) => {
-    setEmail(demoEmail)
-    setPassword(demoPassword)
-    setErrorMessage('')
   }
 
   return (
@@ -115,14 +102,16 @@ function Login() {
               Order farm-fresh produce, dairy, and pantry essentials in Addis Ababa — Speed • Fresh • Direct.
             </p>
             <div className="mt-5 flex flex-wrap gap-2">
-              {['30-Min Delivery', '100% Fresh', 'Telebirr & COD'].map((trustLabel) => (
+              {trustLabels.length > 0 ? trustLabels.map((trustLabel) => (
                 <span
                   key={trustLabel}
                   className="rounded-full border border-white/25 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white backdrop-blur-sm"
                 >
                   {trustLabel}
                 </span>
-              ))}
+              )) : (
+                <span className="text-xs text-white/75">Delivery options unavailable</span>
+              )}
             </div>
           </div>
         </div>
@@ -236,24 +225,6 @@ function Login() {
                 {loading ? 'Signing in…' : 'Sign In'}
               </button>
             </form>
-
-            <details className="mt-4 rounded-xl border border-[#1E8E3E]/20 bg-emerald-50/60 px-4 py-3">
-              <summary className="cursor-pointer text-sm font-semibold text-[#0E532B]">
-                Demo Quick Login
-              </summary>
-              <div className="mt-3 flex flex-wrap gap-2">
-                {demoAccounts.map((account) => (
-                  <button
-                    key={account.email}
-                    type="button"
-                    onClick={() => fillDemoCredentials(account)}
-                    className="rounded-full border border-emerald-200 bg-white px-3 py-1.5 text-xs font-semibold text-[#0E532B] transition hover:border-[#1E8E3E] hover:bg-emerald-50"
-                  >
-                    {account.label}
-                  </button>
-                ))}
-              </div>
-            </details>
 
             <div className="my-5 flex items-center gap-3" aria-hidden="true">
               <span className="h-px flex-1 bg-gray-200" />

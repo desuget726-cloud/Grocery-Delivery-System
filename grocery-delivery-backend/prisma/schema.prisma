@@ -160,6 +160,7 @@ model Product {
   isFeatured        Boolean         @default(false)
   isActive          Boolean         @default(true)
   rating            Float           @default(0)
+  createdAt         DateTime        @default(now())
   category          Category        @relation(fields: [categoryId], references: [id], onDelete: Restrict)
   wishlistItems     WishlistItem[]
   stockMovements    StockMovement[]
@@ -344,6 +345,7 @@ model AuditLog {
   entityId  String?
   details   String
   ipAddress String?
+  userAgent String?
   createdAt DateTime @default(now())
   actor     User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
 

@@ -25,7 +25,7 @@ const navigation = [
 function DeliveryLayout() {
   const { t } = useLanguage()
   const { user, logout } = useAuth()
-  const { activeOrders, isOnline } = useDelivery()
+  const { activeOrders, isOnline, loading } = useDelivery()
   const navigate = useNavigate()
   const [profileOpen, setProfileOpen] = useState(false)
   const profileRef = useRef(null)
@@ -88,7 +88,7 @@ function DeliveryLayout() {
                 {translationKey === 'auditLogs' ? 'Audit Logs' : t(translationKey)}
                 {translationKey === 'assignedOrders' && (
                   <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-[#F04E00] px-1.5 text-[10px] font-bold text-white">
-                    {activeOrders.length}
+                    {loading ? '…' : activeOrders.length}
                   </span>
                 )}
               </NavLink>
@@ -221,7 +221,7 @@ function DeliveryLayout() {
                   : t(translationKey)}
               {translationKey === 'assignedOrders' && (
                 <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-[#F04E00] px-1 text-[9px] font-bold text-white">
-                  {activeOrders.length}
+                  {loading ? '…' : activeOrders.length}
                 </span>
               )}
             </span>

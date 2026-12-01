@@ -5,6 +5,7 @@ import ProductCard from '../../components/ProductCard.jsx'
 import SearchBar from '../../components/SearchBar.jsx'
 import { categories as categoriesApi, getApiErrorMessage, products as productsApi } from '../../services/api.js'
 import { useToast } from '../../context/ToastContext.jsx'
+import { useStoreSettings } from '../../context/StoreSettingsContext.jsx'
 import categorySlug from '../../utils/categorySlug.js'
 import formatCurrency from '../../utils/formatCurrency.js'
 
@@ -16,6 +17,7 @@ const legacyCategoryAliases = {
 
 function Shop() {
   const toast = useToast()
+  const storeSettings = useStoreSettings()
   const [searchParams, setSearchParams] = useSearchParams()
   const [catalogProducts, setCatalogProducts] = useState([])
   const [categories, setCategories] = useState([])
@@ -127,7 +129,9 @@ function Shop() {
         <h1 className="mt-1 text-3xl font-bold text-[#0E532B]">Shop all products</h1>
         <p className="mt-2 text-gray-600">
           Fresh Ethiopian favorites and everyday essentials, all in one place.
-          Free delivery on orders over 500 ETB.
+          {storeSettings
+            ? ` Free delivery on orders over ${formatCurrency(storeSettings.freeDeliveryThreshold)}.`
+            : ' Delivery information is unavailable.'}
         </p>
       </header>
 

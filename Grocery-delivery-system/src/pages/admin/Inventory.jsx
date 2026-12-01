@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
+import { startTransition, useCallback, useEffect, useMemo, useState } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
 import {
   AlertTriangle,
   ArrowDownToLine,
@@ -19,154 +20,13 @@ import {
   X,
 } from 'lucide-react'
 import { Modal } from '../../components/admin/AdminUI.jsx'
+import ImageWithFallback from '../../components/ImageWithFallback.jsx'
 import { useLanguage } from '../../context/LanguageContext.jsx'
 import { useToast } from '../../context/ToastContext.jsx'
 import { logAuditEvent } from '../../services/auditLog.js'
-import { getApiErrorMessage, products as productsApi } from '../../services/api.js'
+import { adminApi, getApiErrorMessage, products as productsApi } from '../../services/api.js'
 import formatCurrency from '../../utils/formatCurrency.js'
 
-const initialInventory = [
-  {
-    id: 'organic-hass-avocados',
-    name: 'Organic Hass Avocados',
-    sku: 'GDS-INV-01',
-    category: 'Fruits & Vegetables',
-    unit: 'kg',
-    stock: 24,
-    capacity: 40,
-    minimum: 10,
-    unitCost: 550,
-    supplier: 'Green Valley Farms',
-    expiryDays: 6,
-    image: 'photo-1523049673857-eb18f1d7b578',
-  },
-  {
-    id: 'fresh-whole-milk',
-    name: 'Fresh Whole Milk',
-    sku: 'GDS-INV-02',
-    category: 'Dairy & Eggs',
-    unit: 'Liters',
-    stock: 4,
-    capacity: 30,
-    minimum: 8,
-    unitCost: 115,
-    supplier: 'Addis Dairy Co.',
-    expiryDays: 2,
-    image: 'photo-1563636619-e9143da7973b',
-  },
-  {
-    id: 'red-roma-tomatoes',
-    name: 'Red Roma Tomatoes',
-    sku: 'GDS-INV-03',
-    category: 'Fruits & Vegetables',
-    unit: 'kg',
-    stock: 0,
-    capacity: 50,
-    minimum: 12,
-    unitCost: 160,
-    supplier: 'Green Valley Farms',
-    expiryDays: 0,
-    image: 'photo-1546094096-0df4bcaaa337',
-  },
-  {
-    id: 'white-teff-flour',
-    name: 'White Teff Flour',
-    sku: 'GDS-INV-04',
-    category: 'Pantry',
-    unit: 'kg',
-    stock: 65,
-    capacity: 100,
-    minimum: 20,
-    unitCost: 240,
-    supplier: 'Highland Grains',
-    expiryDays: 90,
-    image: 'photo-1586201375761-83865001e31c',
-  },
-  {
-    id: 'free-range-eggs',
-    name: 'Free-Range Eggs',
-    sku: 'GDS-INV-05',
-    category: 'Dairy & Eggs',
-    unit: 'Dozen',
-    stock: 18,
-    capacity: 36,
-    minimum: 8,
-    unitCost: 240,
-    supplier: 'Sunrise Poultry',
-    expiryDays: 14,
-    image: 'photo-1506976785307-8732e854ad03',
-  },
-  {
-    id: 'artisan-sourdough',
-    name: 'Artisan Sourdough Bread',
-    sku: 'GDS-INV-06',
-    category: 'Bakery',
-    unit: 'Loaves',
-    stock: 3,
-    capacity: 24,
-    minimum: 6,
-    unitCost: 220,
-    supplier: 'Addis Artisan Bakery',
-    expiryDays: 1,
-    image: 'photo-1585478259715-876acc5be8eb',
-  },
-  {
-    id: 'extra-virgin-olive-oil',
-    name: 'Extra Virgin Olive Oil',
-    sku: 'GDS-INV-07',
-    category: 'Pantry',
-    unit: 'Liters',
-    stock: 15,
-    capacity: 30,
-    minimum: 7,
-    unitCost: 1500,
-    supplier: 'Mediterranean Select',
-    expiryDays: 240,
-    image: 'photo-1474979266404-7eaacbcd87c5',
-  },
-  {
-    id: 'roasted-coffee-beans',
-    name: 'Roasted Coffee Beans',
-    sku: 'GDS-INV-08',
-    category: 'Pantry',
-    unit: 'kg',
-    stock: 28,
-    capacity: 60,
-    minimum: 12,
-    unitCost: 2200,
-    supplier: 'Yirgacheffe Coffee Co.',
-    expiryDays: 180,
-    image: 'photo-1559056199-641a0ac8b55e',
-  },
-  {
-    id: 'red-lentils',
-    name: 'Red Split Lentils',
-    sku: 'GDS-INV-09',
-    category: 'Pantry',
-    unit: 'kg',
-    stock: 45,
-    capacity: 80,
-    minimum: 15,
-    unitCost: 250,
-    supplier: 'Highland Grains',
-    expiryDays: 120,
-    image: 'photo-1515543904379-3d757f8802a1',
-  },
-  {
-    id: 'ethiopian-bananas',
-    name: 'Ethiopian Bananas',
-    sku: 'GDS-INV-10',
-    category: 'Fruits & Vegetables',
-    unit: 'kg',
-    stock: 32,
-    capacity: 60,
-    minimum: 14,
-    unitCost: 120,
-    supplier: 'Green Valley Farms',
-    expiryDays: 5,
-    image: 'photo-1571771894821-ce9b6c11b08e',
-  },
-]
 
 const statusFilters = ['All', 'In Stock', 'Low Stock', 'Out of Stock', 'Expiring Soon']
 const movementOptions = ['Stock In (+)', 'Damaged/Spoiled (-)', 'Expired (-)']
@@ -187,15 +47,38 @@ function getStockStatus(item) {
 }
 
 function getFreshness(item) {
-  if (item.expiryDays < 0 || item.stock <= 0) return 'Expired/Out'
-  if (item.expiryDays <= 3) return 'Expiring Soon'
+  if (item.stock <= 0 || (item.expiryDays !== null && item.expiryDays < 0)) return 'Expired/Out'
+  if (item.expiryDays !== null && item.expiryDays <= 3) return 'Expiring Soon'
   return 'Fresh'
+}
+
+const movementTypeNames = {
+  RESTOCK: 'Stock In (+)',
+  DAMAGED: 'Damaged/Spoiled (-)',
+  EXPIRED: 'Expired (-)',
+  SALE: 'Sale (-)',
+}
+
+function normalizeMovement(entry) {
+  return {
+    id: entry.id,
+    itemId: entry.product?.id,
+    itemName: entry.product?.name || '—',
+    unit: entry.product?.unit || '',
+    quantity: Number(entry.quantity),
+    type: movementTypeNames[entry.type] || entry.type,
+    note: entry.note || '',
+    timestamp: entry.createdAt,
+    administrator: entry.creator?.fullName || '—',
+  }
 }
 
 function Inventory() {
   const { t } = useLanguage()
   const toast = useToast()
-  const [inventory, setInventory] = useState(initialInventory)
+  const location = useLocation()
+  const navigate = useNavigate()
+  const [inventory, setInventory] = useState([])
   const [movements, setMovements] = useState([])
   const [search, setSearch] = useState('')
   const [category, setCategory] = useState('All categories')
@@ -210,22 +93,25 @@ function Inventory() {
 
   useEffect(() => {
     let active = true
-    productsApi.getAll({ includeInactive: 'true' })
-      .then((items) => {
+    Promise.all([
+      productsApi.getAll({ includeInactive: 'true' }),
+      adminApi.stockMovements(),
+    ])
+      .then(([items, movementResponse]) => {
         if (!active) return
         setInventory(items.map((item) => ({
           ...item,
           unitCost: Number(item.price) || 0,
-          capacity: Number(item.stock) || 0,
           minimum: Number(item.lowStockThreshold) || 0,
           expiryDays: item.expiryDate
             ? Math.ceil((new Date(item.expiryDate).getTime() - Date.now()) / 86400000)
-            : Number.POSITIVE_INFINITY,
+            : null,
           supplier: item.supplier || '—',
           category: item.category || 'Uncategorized',
         })))
+        setMovements((movementResponse.data.movements || []).map(normalizeMovement))
       })
-      .catch((error) => toast.error(getApiErrorMessage(error, 'Could not load inventory.')))
+      .catch((error) => toast.error(getApiErrorMessage(error, 'Could not load inventory data.')))
     return () => {
       active = false
     }
@@ -260,13 +146,22 @@ function Inventory() {
   ).length
   const selectedItem = inventory.find((item) => item.id === modalItemId)
 
-  const openMovementModal = (itemId = '') => {
+  const openMovementModal = useCallback((itemId = '') => {
     setModalItemId(itemId)
     setMovementType(movementOptions[0])
     setMovementQuantity('')
     setMovementNote('')
     setFormError('')
-  }
+  }, [])
+
+  useEffect(() => {
+    if (location.state?.quickCreateAction !== 'stock-in') return
+    if (modalItemId === null) startTransition(() => openMovementModal())
+    navigate(
+      { pathname: location.pathname, search: location.search, hash: location.hash },
+      { replace: true, state: null },
+    )
+  }, [location.hash, location.pathname, location.search, location.state, modalItemId, navigate, openMovementModal])
 
   const recordMovement = async (itemId, type, quantity, note = '') => {
     const numericQuantity = Number(quantity)
@@ -295,23 +190,10 @@ function Inventory() {
       setInventory((current) => current.map((entry) =>
         entry.id === itemId ? { ...entry, stock: Number(data.product.stock) } : entry,
       ))
+      setMovements((current) => [normalizeMovement(data.movement), ...current])
     } catch (error) {
       return getApiErrorMessage(error, 'Could not record this stock movement.')
     }
-    setMovements((current) => [
-      {
-        id: `${Date.now()}-${itemId}`,
-        itemId,
-        itemName: item.name,
-        unit: item.unit,
-        quantity: numericQuantity,
-        type,
-        note: note.trim(),
-        timestamp: new Date().toISOString(),
-        administrator: 'Administrator',
-      },
-      ...current,
-    ])
     logAuditEvent({
       action: type,
       category: 'Administration',
@@ -345,7 +227,7 @@ function Inventory() {
   }
 
   const exportCsv = () => {
-    const headers = ['SKU', 'Product', 'Category', 'Supplier', 'Stock', 'Unit', 'Capacity', 'Minimum', 'Unit Cost (ETB)', 'Stock Value (ETB)', 'Freshness', 'Status']
+    const headers = ['SKU', 'Product', 'Category', 'Supplier', 'Stock', 'Unit', 'Minimum', 'Unit Cost (ETB)', 'Stock Value (ETB)', 'Freshness', 'Status']
     const rows = inventory.map((item) => [
       item.sku,
       item.name,
@@ -353,7 +235,6 @@ function Inventory() {
       item.supplier,
       item.stock,
       item.unit,
-      item.capacity,
       item.minimum,
       item.unitCost,
       item.stock * item.unitCost,
@@ -556,14 +437,16 @@ function Inventory() {
                 {filteredInventory.map((item) => {
                   const stockStatus = getStockStatus(item)
                   const freshness = getFreshness(item)
-                  const progress = Math.min(100, (item.stock / item.capacity) * 100)
+                  const progress = item.minimum > 0
+                    ? Math.min(100, (item.stock / item.minimum) * 100)
+                    : item.stock > 0 ? 100 : 0
                   const amountError = quickAmounts[`error-${item.id}`]
                   return (
                     <tr key={item.id} className="transition hover:bg-slate-50/70">
                       <td className="px-5 py-4">
                         <div className="flex items-center gap-3">
-                          <img
-                            src={`https://images.unsplash.com/${item.image}?auto=format&fit=crop&w=120&h=120&q=80`}
+                          <ImageWithFallback
+                            src={item.imageUrl || item.image}
                             alt=""
                             className="h-12 w-12 shrink-0 rounded-xl bg-slate-100 object-cover"
                           />
@@ -578,7 +461,7 @@ function Inventory() {
                         <div className="flex items-baseline gap-1.5">
                           <span className="text-sm font-bold text-[#0E532B]">{item.stock}</span>
                           <span className="text-xs text-slate-500">{item.unit}</span>
-                          <span className="ml-auto text-[10px] text-slate-400">/ {item.capacity}</span>
+                          <span className="ml-auto text-[10px] text-slate-400">/ {item.minimum} min</span>
                         </div>
                         <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-100">
                           <div
@@ -594,7 +477,15 @@ function Inventory() {
                           {t(freshness === 'Expired/Out' ? 'inventory.expiredOut' : freshness === 'Expiring Soon' ? 'expiringSoon' : 'Fresh')}
                         </span>
                         <p className="mt-1.5 text-[10px] text-slate-400">
-                          {item.expiryDays < 0 ? 'Expired' : item.expiryDays === 0 ? 'Expires today' : item.expiryDays === 1 ? 'Expires tomorrow' : `${freshness === 'Fresh' ? 'Fresh' : 'Expires'} ${item.expiryDays}d`}
+                          {item.expiryDays === null
+                            ? 'No expiry date'
+                            : item.expiryDays < 0
+                              ? 'Expired'
+                              : item.expiryDays === 0
+                                ? 'Expires today'
+                                : item.expiryDays === 1
+                                  ? 'Expires tomorrow'
+                                  : `${freshness === 'Fresh' ? 'Fresh' : 'Expires'} ${item.expiryDays}d`}
                         </p>
                       </td>
                       <td className="px-4 py-4">

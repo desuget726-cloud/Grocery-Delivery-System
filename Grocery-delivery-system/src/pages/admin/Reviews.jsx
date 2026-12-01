@@ -16,119 +16,6 @@ import { useToast } from '../../context/ToastContext.jsx'
 import { logAuditEvent } from '../../services/auditLog.js'
 import { getApiErrorMessage, reviews as reviewsApi } from '../../services/api.js'
 
-const daysAgo = (days) => {
-  const date = new Date()
-  date.setDate(date.getDate() - days)
-  date.setHours(11, 25, 0, 0)
-  return date.toISOString()
-}
-
-const initialReviews = [
-  {
-    id: 'REV-7001',
-    customer: 'Abebe Kebede',
-    orderId: 'GDS-2531',
-    date: daysAgo(0),
-    product: 'Fresh Hass Avocados',
-    category: 'Fruits & Vegetables',
-    rating: 5,
-    status: 'Published',
-    comment: 'Perfectly ripe and creamy. They arrived in great condition and made a wonderful breakfast.',
-    image: 'photo-1523049673857-eb18f1d7b578',
-    reply: 'Thank you, Abebe! We are glad the avocados arrived just right. Enjoy!',
-  },
-  {
-    id: 'REV-7002',
-    customer: 'Selam Tesfaye',
-    orderId: 'GDS-2529',
-    date: daysAgo(1),
-    product: 'White Teff Flour',
-    category: 'Pantry',
-    rating: 5,
-    status: 'Published',
-    comment: 'Excellent quality teff flour with a lovely fine texture. I will definitely order again.',
-    image: 'photo-1586201375761-83865001e31c',
-    reply: 'Thanks for supporting local grains, Selam. We appreciate your kind words!',
-  },
-  {
-    id: 'REV-7003',
-    customer: 'Yared Lemma',
-    orderId: 'GDS-2527',
-    date: daysAgo(1),
-    product: 'Red Roma Tomatoes',
-    category: 'Fruits & Vegetables',
-    rating: 2,
-    status: 'Pending',
-    comment: 'Several tomatoes were bruised, and the delivery arrived much later than the selected time.',
-    image: 'photo-1546094096-0df4bcaaa337',
-    reply: '',
-  },
-  {
-    id: 'REV-7004',
-    customer: 'Hiwot Abera',
-    orderId: 'GDS-2525',
-    date: daysAgo(2),
-    product: 'Farm Fresh Milk',
-    category: 'Dairy & Eggs',
-    rating: 4,
-    status: 'Published',
-    comment: 'Fresh taste and nicely chilled on arrival. The bottle was securely packed.',
-    image: 'photo-1563636619-e9143da7973b',
-    reply: '',
-  },
-  {
-    id: 'REV-7005',
-    customer: 'Mekdes Fikru',
-    orderId: 'GDS-2522',
-    date: daysAgo(3),
-    product: 'Yirgacheffe Coffee Beans',
-    category: 'Pantry',
-    rating: 5,
-    status: 'Published',
-    comment: 'Beautiful aroma and a smooth, bright cup. Freshly roasted and worth every birr.',
-    image: 'photo-1559056199-641a0ac8b55e',
-    reply: 'So happy you enjoyed this Yirgacheffe lot, Mekdes. Thank you for the review!',
-  },
-  {
-    id: 'REV-7006',
-    customer: 'Kebede Girma',
-    orderId: 'GDS-2518',
-    date: daysAgo(4),
-    product: 'Artisan Sourdough Bread',
-    category: 'Bakery',
-    rating: 3,
-    status: 'Pending',
-    comment: 'Good flavor, though the loaf was a little softer than I expected. Please keep the crust crisp.',
-    image: 'photo-1585478259715-876acc5be8eb',
-    reply: '',
-  },
-  {
-    id: 'REV-7007',
-    customer: 'Tigist Wolde',
-    orderId: 'GDS-2515',
-    date: daysAgo(6),
-    product: 'Delivery experience',
-    category: 'Delivery feedback',
-    rating: 1,
-    status: 'Pending',
-    comment: 'The rider could not find the gate and the order arrived warm. Please improve delivery updates.',
-    image: 'photo-1526367790999-0150786686a2',
-    reply: '',
-  },
-  {
-    id: 'REV-7008',
-    customer: 'Dawit Bekele',
-    orderId: 'GDS-2512',
-    date: daysAgo(8),
-    product: 'Free-Range Eggs',
-    category: 'Dairy & Eggs',
-    rating: 4,
-    status: 'Hidden',
-    comment: 'Good eggs and good value. One carton was slightly loose but nothing was broken.',
-    image: 'photo-1506976785307-8732e854ad03',
-    reply: '',
-  },
-]
 
 const ratingOptions = ['All Ratings', '5 Stars', '4 Stars', '3 Stars', '1–2 Stars']
 const reviewStatusFilters = ['All', 'Pending', 'Published', 'Hidden', 'Needs Reply']
@@ -168,7 +55,7 @@ function StarRating({ rating, size = 16 }) {
 function Reviews() {
   const { t } = useLanguage()
   const toast = useToast()
-  const [reviews, setReviews] = useState(initialReviews)
+  const [reviews, setReviews] = useState([])
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState('All')
   const [ratingFilter, setRatingFilter] = useState('All Ratings')

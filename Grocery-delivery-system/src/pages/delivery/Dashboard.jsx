@@ -21,13 +21,19 @@ function Dashboard() {
   const { user } = useAuth()
   const {
     activeOrders,
+    assignedZone,
     codCashHeld,
     completedTodayCount,
     isOnline: online,
+    loading,
+    rating,
     todayEarnings,
     toggleOnline,
   } = useDelivery()
-  const riderName = user?.fullName || 'Dawit Tadesse'
+  const riderName = user?.fullName || 'Delivery partner'
+  const riderDetails = [user?.vehicleType, user?.plateNumber, assignedZone || user?.assignedZone]
+    .filter(Boolean)
+    .join(' • ')
   const activeDelivery =
     activeOrders.find((order) => order.status === 'Out for Delivery') ||
     activeOrders[0]
@@ -48,7 +54,9 @@ function Dashboard() {
             {t('deliveryPartner')}
           </span>
           <h1 className="mt-3 text-[#0E532B] text-2xl font-extrabold">Hi, {riderName} 👋</h1>
-          <p className="mt-1 text-gray-500 text-sm">Motorbike • AA-23451 • Bole Zone</p>
+          <p className="mt-1 text-gray-500 text-sm">
+            {riderDetails || 'Delivery profile not configured'}
+          </p>
           {online ? (
             <p className="mt-3 inline-flex items-center gap-2 bg-emerald-50 text-[#1E8E3E] border border-emerald-200 px-3 py-1 rounded-full text-xs font-semibold">
               <span className="h-2 w-2 animate-pulse rounded-full bg-[#1E8E3E]" />
@@ -110,9 +118,8 @@ function Dashboard() {
             <Star aria-hidden="true" size={21} fill="currentColor" />
           </span>
           <p className="mt-4 text-sm text-slate-500">{t('riderRating')}</p>
-          <p className="mt-1 text-lg font-extrabold text-slate-900">4.9 ★</p>
-          <p className="mt-1 text-xs font-semibold text-[#0B4B8C]">
-            98% {t('onTime')}
+          <p className="mt-1 text-lg font-extrabold text-slate-900">
+            {rating > 0 ? `${rating.toFixed(1)} ★` : 'No rating yet'}
           </p>
         </article>
       </section>
@@ -138,7 +145,11 @@ function Dashboard() {
             )}
           </div>
 
-          {activeDelivery ? (
+          {loading && !activeDelivery ? (
+            <p className="py-8 text-center text-sm font-medium text-slate-500">
+              Loading your active deliveries…
+            </p>
+          ) : activeDelivery ? (
             <>
               <div className="mt-5 grid gap-5 md:grid-cols-[1fr_auto]">
                 <div>

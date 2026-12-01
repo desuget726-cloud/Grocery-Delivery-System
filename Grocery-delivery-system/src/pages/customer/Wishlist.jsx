@@ -1,9 +1,10 @@
-import { Heart, Image, ShoppingCart, Trash2 } from 'lucide-react'
+import { Heart, ShoppingCart, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useCart } from '../../context/CartContext.jsx'
 import { useToast } from '../../context/ToastContext.jsx'
 import { useWishlist } from '../../context/WishlistContext.jsx'
+import ImageWithFallback from '../../components/ImageWithFallback.jsx'
 import formatCurrency from '../../utils/formatCurrency.js'
 
 function Wishlist() {
@@ -149,18 +150,11 @@ function Wishlist() {
                   aria-label={`View ${product.name}`}
                   className="relative block aspect-[4/3] overflow-hidden bg-emerald-50"
                 >
-                  {image ? (
-                    <img
-                      src={image}
-                      alt={product.name}
-                      loading="lazy"
-                      className="h-full w-full object-cover"
-                    />
-                  ) : (
-                    <span className="flex h-full items-center justify-center text-emerald-300">
-                      <Image aria-hidden="true" size={42} strokeWidth={1.5} />
-                    </span>
-                  )}
+                  <ImageWithFallback
+                    src={image}
+                    alt={product.name}
+                    className="h-full w-full object-cover"
+                  />
                   <span className="absolute right-3 top-3 inline-flex h-9 w-9 items-center justify-center rounded-full bg-white/95 text-[#F04E00] shadow-sm">
                     <Heart aria-hidden="true" size={17} className="fill-[#F04E00]" />
                   </span>

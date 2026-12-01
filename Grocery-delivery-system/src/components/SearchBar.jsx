@@ -1,7 +1,8 @@
 import { Search } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { categories } from '../data/mockData.js'
+import { categories as categoriesApi, getApiErrorMessage } from '../services/api.js'
+import { useToast } from '../context/ToastContext.jsx'
 import categorySlug from '../utils/categorySlug.js'
 
 function SearchBar({
@@ -11,8 +12,22 @@ function SearchBar({
   variant = 'default',
 }) {
   const navigate = useNavigate()
+  const toast = useToast()
+  const [categories, setCategories] = useState([])
   const [query, setQuery] = useState(initialValue)
   const [category, setCategory] = useState(initialCategory)
+
+  useEffect(() => {
+    let active = true
+    categoriesApi.getAll()
+      .then((items) => {
+        if (active) setCategories(items)
+      })
+      .catch((error) => toast.error(getApiErrorMessage(error, 'Could not load categories.')))
+    return () => {
+      active = false
+    }
+  }, [toast])
 
   const handleSubmit = (event) => {
     event.preventDefault()
@@ -59,7 +74,7 @@ function SearchBar({
         >
           <option value="">All Categories</option>
           {categories.map((item) => (
-            <option key={item} value={item}>{item}</option>
+            <option key={item.id} value={item.name}>{item.name}</option>
           ))}
         </select>
       </label>

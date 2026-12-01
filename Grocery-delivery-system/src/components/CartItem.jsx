@@ -1,5 +1,6 @@
 import { Minus, Plus, Trash2 } from 'lucide-react'
 import { useCart } from '../context/CartContext.jsx'
+import ImageWithFallback from './ImageWithFallback.jsx'
 import formatCurrency from '../utils/formatCurrency.js'
 
 function CartItem({ item }) {
@@ -9,18 +10,11 @@ function CartItem({ item }) {
 
   return (
     <article className="flex flex-wrap items-center gap-4 border-b border-slate-100 py-4 last:border-b-0">
-      {image ? (
-        <img
-          src={image}
-          alt=""
-          className="h-20 w-20 rounded-xl bg-emerald-50 object-cover"
-        />
-      ) : (
-        <div
-          aria-hidden="true"
-          className="h-20 w-20 rounded-xl bg-emerald-50"
-        />
-      )}
+      <ImageWithFallback
+        src={image}
+        alt=""
+        className="h-20 w-20 rounded-xl bg-emerald-50 object-cover"
+      />
 
       <div className="min-w-0 flex-1">
         <h3 className="truncate font-semibold text-slate-900">{title}</h3>

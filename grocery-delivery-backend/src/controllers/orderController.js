@@ -3,6 +3,29 @@ const prisma = require('../config/prisma')
 const { logAudit } = require('../utils/auditLogger')
 const { httpError, positiveInteger, requiredString } = require('../utils/http')
 
+const orderStatusValues = ['PLACED', 'CONFIRMED', 'PACKED', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELED']
+const orderStatusAliases = {
+  PENDING: 'PLACED',
+  CONFIRM: 'CONFIRMED',
+  PREPARING: 'PACKED',
+  ON_THE_WAY: 'OUT_FOR_DELIVERY',
+  ACCEPTED: 'CONFIRMED',
+  PICKED_UP: 'PACKED',
+  CANCELLED: 'CANCELED',
+}
+
+function normalizeOrderStatus(value) {
+  if (typeof value !== 'string' || !value.trim()) {
+    throw httpError(400, 'status is required')
+  }
+  const normalized = value.trim().toUpperCase().replace(/[\s-]+/g, '_')
+  const orderStatus = orderStatusAliases[normalized] || normalized
+  if (!orderStatusValues.includes(orderStatus)) {
+    throw httpError(400, `Invalid order status "${value}". Expected one of: ${orderStatusValues.join(', ')}`)
+  }
+  return orderStatus
+}
+
 function paymentMethod(value) {
   const methods = {
     TELEBIRR: 'TELEBIRR',
@@ -80,7 +103,8 @@ exports.createOrder = async (req, res) => {
 
   const order = await prisma.$transaction(async (tx) => {
     const settings = await tx.storeSetting.findFirst()
-    if (settings && !settings.isStoreOpen) throw httpError(409, 'The store is currently closed')
+    if (!settings) throw httpError(503, 'Store settings have not been initialized')
+    if (!settings.isStoreOpen) throw httpError(409, 'The store is currently closed')
 
     const itemRecords = []
     let subtotal = 0
@@ -107,13 +131,13 @@ exports.createOrder = async (req, res) => {
       })
     }
 
-    const minOrderAmount = settings ? Number(settings.minOrderAmount) : 0
+    const minOrderAmount = Number(settings.minOrderAmount)
     if (subtotal < minOrderAmount) throw httpError(400, `The minimum order amount is ${minOrderAmount} ETB`)
     const couponCode = req.body.couponCode || req.body.promoCode
     const couponResult = await applyCoupon(tx, couponCode, subtotal)
-    const threshold = settings ? Number(settings.freeDeliveryThreshold) : 500
-    const standardFee = settings ? Number(settings.standardFee) : 50
-    const expressFee = settings ? Number(settings.expressFee) : 100
+    const threshold = Number(settings.freeDeliveryThreshold)
+    const standardFee = Number(settings.standardFee)
+    const expressFee = Number(settings.expressFee)
     const isExpress = String(req.body.deliveryType || '').toLowerCase() === 'express'
     const deliveryFee = couponResult.freeDelivery || subtotal >= threshold ? 0 : isExpress ? expressFee : standardFee
     const discount = couponResult.discount
@@ -267,16 +291,10 @@ exports.listOrders = async (req, res) => {
 }
 
 exports.updateOrderStatus = async (req, res) => {
-  const orderStatus = String(req.body.status || '').toUpperCase()
-  if (!['PLACED', 'CONFIRMED', 'PACKED', 'OUT_FOR_DELIVERY'].includes(orderStatus)) {
-    throw httpError(400, 'Invalid order status')
-  }
+  const body = req.body || {}
+  const orderStatus = normalizeOrderStatus(body.status ?? body.orderStatus)
   const existing = await prisma.order.findUnique({ where: { id: req.params.id }, select: { orderStatus: true, riderId: true } })
   if (!existing) throw httpError(404, 'Order not found')
-  const transitions = { PLACED: 'CONFIRMED', CONFIRMED: 'PACKED', PACKED: 'OUT_FOR_DELIVERY' }
-  if (orderStatus !== existing.orderStatus && transitions[existing.orderStatus] !== orderStatus) {
-    throw httpError(409, `Cannot move an order from ${existing.orderStatus} to ${orderStatus}`)
-  }
   if (orderStatus === 'OUT_FOR_DELIVERY') {
     if (!existing.riderId) throw httpError(409, 'Assign a rider before moving this order out for delivery')
   }
@@ -287,7 +305,11 @@ exports.updateOrderStatus = async (req, res) => {
   if (!changed.count) throw httpError(409, 'Order status changed; refresh and try again')
   const order = await prisma.order.findUnique({
     where: { id: req.params.id },
-    include: { items: true, customer: { select: { id: true, fullName: true, email: true } } },
+    include: {
+      items: true,
+      customer: { select: { id: true, fullName: true, email: true } },
+      rider: { select: { id: true, fullName: true, phone: true } },
+    },
   })
   await logAudit({
     req,
@@ -301,16 +323,24 @@ exports.updateOrderStatus = async (req, res) => {
 }
 
 exports.assignRider = async (req, res) => {
-  const riderId = requiredString(req.body.riderId, 'riderId')
-  const rider = await prisma.user.findFirst({ where: { id: riderId, role: 'DELIVERY', status: 'ACTIVE' } })
-  if (!rider) throw httpError(404, 'Active delivery staff member not found')
+  const body = req.body || {}
+  const hasRiderId = Object.prototype.hasOwnProperty.call(body, 'riderId')
+  const riderIdValue = hasRiderId
+    ? body.riderId
+    : [body.deliveryId, body.driverId, body.userId].find((value) => typeof value === 'string' && value.trim())
+  const riderId = riderIdValue === null ? null : requiredString(riderIdValue, 'riderId')
+  const rider = riderId
+    ? await prisma.user.findFirst({ where: { id: riderId, role: 'DELIVERY', status: 'ACTIVE' } })
+    : null
+  if (riderId && !rider) throw httpError(404, 'Active delivery staff member not found')
   const existing = await prisma.order.findUnique({ where: { id: req.params.id }, select: { orderStatus: true } })
   if (!existing) throw httpError(404, 'Order not found')
-  if (!['PLACED', 'CONFIRMED', 'PACKED'].includes(existing.orderStatus)) {
-    throw httpError(409, 'Only orders that are not out for delivery can be assigned')
+  const assignableStatuses = ['PLACED', 'CONFIRMED', 'PACKED', 'OUT_FOR_DELIVERY', 'DELIVERED']
+  if (!assignableStatuses.includes(existing.orderStatus)) {
+    throw httpError(409, 'Only active or delivered orders can be assigned to a delivery rider')
   }
   const changed = await prisma.order.updateMany({
-    where: { id: req.params.id, orderStatus: { in: ['PLACED', 'CONFIRMED', 'PACKED'] } },
+    where: { id: req.params.id, orderStatus: { in: assignableStatuses } },
     data: { riderId },
   })
   if (!changed.count) throw httpError(409, 'Order was not found or is no longer assignable')
@@ -324,7 +354,9 @@ exports.assignRider = async (req, res) => {
     action: 'ASSIGN_RIDER',
     entity: 'Order',
     entityId: order.id,
-    details: `Assigned ${rider.fullName} to order ${order.orderCode}.`,
+    details: rider
+      ? `Assigned ${rider.fullName} to order ${order.orderCode}.`
+      : `Unassigned the delivery rider from order ${order.orderCode}.`,
   })
   return res.json({ order })
 }
@@ -351,6 +383,110 @@ exports.deliveryDashboard = async (req, res) => {
   })
 }
 
+exports.deliveryAuditLogs = async (req, res) => {
+  const page = Number(req.query.page || 1)
+  const requestedLimit = Number(req.query.limit || 20)
+  if (!Number.isInteger(page) || page < 1) throw httpError(400, 'page must be a positive integer')
+  if (!Number.isInteger(requestedLimit) || requestedLimit < 1) {
+    throw httpError(400, 'limit must be a positive integer')
+  }
+  const limit = Math.min(requestedLimit, 100)
+  const dateFrom = req.query.from ? new Date(String(req.query.from)) : null
+  if (dateFrom && Number.isNaN(dateFrom.getTime())) throw httpError(400, 'from must be a valid date')
+
+  const baseWhere = {
+    actorId: req.user.id,
+    ...(dateFrom ? { createdAt: { gte: dateFrom } } : {}),
+  }
+  const filters = []
+  const requestedRole = String(req.query.role || '').toUpperCase()
+  if (requestedRole) {
+    if (!['ADMIN', 'DELIVERY', 'CUSTOMER'].includes(requestedRole)) throw httpError(400, 'Invalid role filter')
+    filters.push({ actorRole: { equals: requestedRole, mode: 'insensitive' } })
+  }
+
+  const authAction = {
+    OR: ['LOGIN', 'LOGOUT', 'PASSWORD', 'AUTH', 'SECURITY', 'RESET'].map((term) => ({
+      action: { contains: term, mode: 'insensitive' },
+    })),
+  }
+  const category = String(req.query.category || '')
+  const categoryFilters = {
+    Auth: authAction,
+    Orders: { entity: { contains: 'Order', mode: 'insensitive' } },
+    Products: {
+      OR: ['Product', 'Inventory', 'Category'].map((entity) => ({
+        entity: { contains: entity, mode: 'insensitive' },
+      })),
+    },
+    Users: {
+      AND: [
+        {
+          OR: ['User', 'Customer', 'Delivery', 'Staff', 'Account'].map((entity) => ({
+            entity: { contains: entity, mode: 'insensitive' },
+          })),
+        },
+        { NOT: authAction },
+      ],
+    },
+    Settings: {
+      OR: ['Setting', 'Coupon'].map((entity) => ({
+        entity: { contains: entity, mode: 'insensitive' },
+      })),
+    },
+  }
+  if (category && category !== 'All') {
+    if (!categoryFilters[category]) throw httpError(400, 'Invalid category filter')
+    filters.push(categoryFilters[category])
+  }
+
+  const search = String(req.query.search || '').trim()
+  if (search) {
+    if (search.length > 120) throw httpError(400, 'search must be 120 characters or fewer')
+    filters.push({
+      OR: [
+        { actorName: { contains: search, mode: 'insensitive' } },
+        { action: { contains: search, mode: 'insensitive' } },
+        { entity: { contains: search, mode: 'insensitive' } },
+        { entityId: { contains: search, mode: 'insensitive' } },
+        { details: { contains: search, mode: 'insensitive' } },
+        { actor: { is: { email: { contains: search, mode: 'insensitive' } } } },
+      ],
+    })
+  }
+
+  const where = filters.length ? { AND: [baseWhere, ...filters] } : baseWhere
+  const [total, logs, authCount, adminStaffCount, catalogOrderCount, summaryTotal] = await Promise.all([
+    prisma.auditLog.count({ where }),
+    prisma.auditLog.findMany({
+      where,
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      skip: (page - 1) * limit,
+      take: limit,
+      include: { actor: { select: { email: true } } },
+    }),
+    prisma.auditLog.count({ where: { ...baseWhere, ...authAction } }),
+    prisma.auditLog.count({ where: { ...baseWhere, actorRole: 'DELIVERY' } }),
+    prisma.auditLog.count({
+      where: {
+        ...baseWhere,
+        entity: { in: ['Order', 'Product', 'Inventory', 'Category', 'StoreSetting', 'Coupon'] },
+      },
+    }),
+    prisma.auditLog.count({ where: baseWhere }),
+  ])
+  return res.json({
+    logs,
+    pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
+    summary: {
+      total: summaryTotal,
+      auth: authCount,
+      adminStaff: adminStaffCount,
+      catalogOrder: catalogOrderCount,
+    },
+  })
+}
+
 exports.updateAvailability = async (req, res) => {
   if (typeof req.body.isOnline !== 'boolean') throw httpError(400, 'isOnline must be a boolean')
   const user = await prisma.user.update({
@@ -370,7 +506,13 @@ exports.updateAvailability = async (req, res) => {
 }
 
 exports.advanceDelivery = async (req, res) => {
-  const nextStatus = String(req.body.status || req.body.nextStatus || '').toUpperCase()
+  const body = req.body || {}
+  const requestedStatus = body.status ?? body.nextStatus
+  const nextStatus = typeof requestedStatus === 'string' && !requestedStatus.trim()
+    ? ''
+    : requestedStatus == null
+      ? ''
+      : normalizeOrderStatus(requestedStatus)
   const transitions = { PLACED: 'CONFIRMED', CONFIRMED: 'PACKED', PACKED: 'OUT_FOR_DELIVERY' }
   const requested = nextStatus || undefined
   const order = await prisma.order.findFirst({ where: { id: req.params.id, riderId: req.user.id } })

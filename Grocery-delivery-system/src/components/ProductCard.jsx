@@ -1,9 +1,10 @@
-import { Heart, Image, Minus, Plus, ShoppingCart } from 'lucide-react'
+import { Heart, Minus, Plus, ShoppingCart } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useCart } from '../context/CartContext.jsx'
 import { useWishlist } from '../context/WishlistContext.jsx'
 import formatCurrency from '../utils/formatCurrency.js'
+import ImageWithFallback from './ImageWithFallback.jsx'
 
 function ProductCard({ product }) {
   const { cart, addToCart, updateQuantity } = useCart()
@@ -57,17 +58,11 @@ function ProductCard({ product }) {
           aria-label={`View ${product.name}`}
           className="block h-full w-full"
         >
-          {image ? (
-            <img
-              src={image}
-              alt={product.name}
-              className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
-            />
-          ) : (
-            <div className="flex h-full items-center justify-center text-emerald-300">
-              <Image aria-hidden="true" size={40} strokeWidth={1.5} />
-            </div>
-          )}
+          <ImageWithFallback
+            src={image}
+            alt={product.name}
+            className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+          />
         </Link>
         <button
           type="button"

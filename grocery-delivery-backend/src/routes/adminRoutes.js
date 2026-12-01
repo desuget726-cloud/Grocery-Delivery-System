@@ -10,6 +10,7 @@ router.use(authMiddleware, roleMiddleware('ADMIN'))
 router.get('/dashboard', asyncHandler(admin.dashboard))
 router.get('/revenue/weekly', asyncHandler(admin.weeklyRevenue))
 router.get('/inventory/low-stock', asyncHandler(admin.listProductsInventory))
+router.get('/inventory/movements', asyncHandler(admin.listStockMovements))
 router.get('/audit-logs', asyncHandler(admin.auditLogs))
 router.get('/orders/:id', asyncHandler(admin.adminOrderDetail))
 

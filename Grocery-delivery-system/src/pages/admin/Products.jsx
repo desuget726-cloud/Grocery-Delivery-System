@@ -18,7 +18,8 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { startTransition, useCallback, useEffect, useMemo, useState } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { AdminPageHeader, Modal } from '../../components/admin/AdminUI.jsx'
 import { useLanguage } from '../../context/LanguageContext.jsx'
 import { useToast } from '../../context/ToastContext.jsx'
@@ -29,7 +30,7 @@ import formatCurrency from '../../utils/formatCurrency.js'
 const emptyProduct = {
   name: '',
   sku: '',
-  category: '',
+  categoryId: '',
   unit: '1 kg',
   regularPrice: '',
   price: '',
@@ -67,6 +68,8 @@ function ProductImage({ src, name, className = '' }) {
 function Products() {
   const { t } = useLanguage()
   const toast = useToast()
+  const location = useLocation()
+  const navigate = useNavigate()
   const [products, setProducts] = useState([])
   const [managedCategories, setManagedCategories] = useState([])
   const [search, setSearch] = useState('')
@@ -92,6 +95,10 @@ function Products() {
         if (!active) return
         setProducts(nextProducts)
         setManagedCategories(nextCategories)
+        setDraft((current) => ({
+          ...current,
+          categoryId: current.categoryId || nextCategories[0]?.id || '',
+        }))
       })
       .catch((error) => toast.error(getApiErrorMessage(error, 'Could not load catalog data.')))
     return () => {
@@ -186,17 +193,32 @@ function Products() {
       toast.success(`${product.name} stock updated.`)
     }
   }
-  const openAddModal = () => {
+  const openAddModal = useCallback(() => {
     setEditingProduct(null)
-    setDraft({ ...emptyProduct, sku: `GDS-${Date.now().toString().slice(-6)}` })
+    setDraft({
+      ...emptyProduct,
+      sku: `GDS-${Date.now().toString().slice(-6)}`,
+      categoryId: managedCategories[0]?.id || '',
+    })
     setLocalPreview('')
     setProductModalOpen(true)
-  }
+  }, [managedCategories])
+
+  useEffect(() => {
+    if (location.state?.quickCreateAction !== 'add-product') return
+    if (!productModalOpen) startTransition(openAddModal)
+    navigate(
+      { pathname: location.pathname, search: location.search, hash: location.hash },
+      { replace: true, state: null },
+    )
+  }, [location.hash, location.pathname, location.search, location.state, navigate, openAddModal, productModalOpen])
+
   const openEditModal = (product) => {
     setEditingProduct(product)
     setDraft({
       ...emptyProduct,
       ...product,
+      categoryId: product.categoryId || managedCategories.find((category) => category.name === product.category)?.id || '',
       regularPrice: String(product.compareAtPrice || product.price || ''),
       price: product.compareAtPrice ? String(product.price ?? '') : '',
       compareAtPrice: '',
@@ -227,7 +249,7 @@ function Products() {
       return
     }
     const hasSale = Boolean(draft.price) && salePrice < regularPrice
-    const categoryId = managedCategories.find((category) => category.name === draft.category)?.id
+    const categoryId = draft.categoryId
     if (!categoryId) {
       toast.error('Choose an existing category before saving this product.')
       return
@@ -610,7 +632,17 @@ function Products() {
             </div>
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               <label className="text-sm font-medium text-slate-700">{t('shop.category')}
-                <select value={draft.category} onChange={(event) => setDraft((current) => ({ ...current, category: event.target.value }))} className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-[#1E8E3E]">{categories.map((category) => <option key={category}>{category}</option>)}</select>
+                <select
+                  required
+                  value={draft.categoryId}
+                  onChange={(event) => setDraft((current) => ({ ...current, categoryId: event.target.value }))}
+                  className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-[#1E8E3E]"
+                >
+                  <option value="" disabled>Choose a category</option>
+                  {managedCategories.map((category) => (
+                    <option key={category.id} value={category.id}>{category.name}</option>
+                  ))}
+                </select>
               </label>
               <label className="text-sm font-medium text-slate-700">{t('common.unit')}
                 <select value={draft.unit} onChange={(event) => setDraft((current) => ({ ...current, unit: event.target.value }))} className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-[#1E8E3E]">{['1 kg', '500 g', '1 Liter', 'Pack', 'Dozen', '12 pcs', '1 Loaf'].map((unit) => <option key={unit}>{unit}</option>)}</select>

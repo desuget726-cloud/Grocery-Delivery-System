@@ -8,12 +8,13 @@ Node.js, Express, PostgreSQL, and Prisma API for the Grocery Delivery System.
 2. From this directory, install dependencies with `npm install`.
 3. Copy `.env.example` to `.env` and set `DATABASE_URL` and a private `JWT_SECRET`.
 4. Create the database named in `DATABASE_URL`.
-5. Run `npx prisma migrate dev --name init` to create the schema, then `npx prisma db seed` to load sample data.
-   For an already initialized database, run `npx prisma migrate dev --name add_audit_log` after pulling schema changes.
+5. Run `npx prisma migrate dev --name init` to create the schema. `npx prisma db seed` is intentionally a no-op: no sample or demo records are inserted.
+   Populate the database with verified store data, store settings, and authorized user accounts before operating the application.
+   For an already initialized database, run the required Prisma migrations after pulling schema changes.
 6. Start the API with `npm run dev` or `npm start`.
 
 The health endpoint is `GET /api/health`; it verifies database connectivity.
-The seed accounts are development fixtures and must not be used in production.
+No demo accounts or fixture data are provided.
 
 ## API
 

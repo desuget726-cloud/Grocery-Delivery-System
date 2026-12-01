@@ -16,6 +16,7 @@ import { Link, NavLink, useNavigate } from 'react-router-dom'
 import logo from '../assets/logo.png'
 import { useAuth } from '../context/AuthContext.jsx'
 import { useCart } from '../context/CartContext.jsx'
+import { useStoreSettings } from '../context/StoreSettingsContext.jsx'
 import { useLanguage } from '../context/LanguageContext.jsx'
 import { useWishlist } from '../context/WishlistContext.jsx'
 import CartDrawer from './CartDrawer.jsx'
@@ -36,6 +37,7 @@ function Navbar() {
   const { t } = useLanguage()
   const { totalItems, isCartOpen, openCart } = useCart()
   const { wishlistCount } = useWishlist()
+  const storeSettings = useStoreSettings()
   const { isAuthenticated, user, logout } = useAuth()
   const navigate = useNavigate()
   const [accountMenuOpen, setAccountMenuOpen] = useState(false)
@@ -48,6 +50,8 @@ function Navbar() {
       .map((namePart) => namePart[0])
       .join('')
       .toUpperCase() || 'U'
+  const deliveryThreshold = Number(storeSettings?.freeDeliveryThreshold)
+  const hasDeliveryThreshold = Number.isFinite(deliveryThreshold)
 
   const handleLogout = () => {
     logout()
@@ -96,20 +100,27 @@ function Navbar() {
           <p className="flex items-center gap-2">
             <Truck aria-hidden="true" size={15} className="text-[#F04E00]" />
             <span>
-              {t('freeDeliveryOver')}{' '}
-              <strong className="text-[#FF6B2C]">500 ETB</strong>
+              {hasDeliveryThreshold
+                ? <>{t('freeDeliveryOver')}{' '}<strong className="text-[#FF6B2C]">{deliveryThreshold} ETB</strong></>
+                : 'Delivery information unavailable'}
             </span>
           </p>
           <div className="hidden items-center gap-5 lg:flex">
-            <a href="tel:+251962714305" className="inline-flex items-center gap-1.5 hover:text-white">
-              <Phone aria-hidden="true" size={13} /> +251 962714305
-            </a>
-            <a href="mailto:desuget726@gmail.com" className="inline-flex items-center gap-1.5 hover:text-white">
-              <Mail aria-hidden="true" size={13} /> desuget726@gmail.com
-            </a>
-            <span className="inline-flex items-center gap-1.5">
-              <MapPin aria-hidden="true" size={13} /> Addis Ababa, Ethiopia
-            </span>
+            {storeSettings?.supportPhone && (
+              <a href={`tel:${storeSettings.supportPhone.replace(/\s/g, '')}`} className="inline-flex items-center gap-1.5 hover:text-white">
+                <Phone aria-hidden="true" size={13} /> {storeSettings.supportPhone}
+              </a>
+            )}
+            {storeSettings?.supportEmail && (
+              <a href={`mailto:${storeSettings.supportEmail}`} className="inline-flex items-center gap-1.5 hover:text-white">
+                <Mail aria-hidden="true" size={13} /> {storeSettings.supportEmail}
+              </a>
+            )}
+            {storeSettings?.warehouseAddress && (
+              <span className="inline-flex items-center gap-1.5">
+                <MapPin aria-hidden="true" size={13} /> {storeSettings.warehouseAddress}
+              </span>
+            )}
           </div>
           <LanguageSwitcher className="shrink-0" />
         </div>

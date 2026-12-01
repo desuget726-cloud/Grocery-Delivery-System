@@ -1,23 +1,13 @@
-export const FREE_DELIVERY_THRESHOLD = 500
-export const DELIVERY_FEE = 50
+export function getDeliveryFee(settings, subtotal, freeDelivery = false) {
+  if (!settings) return null
 
-export function getDiscountAmount(promoCode, subtotal) {
-  if (promoCode === 'WELCOME10') {
-    return subtotal * 0.1
-  }
-  if (promoCode === 'FRESH100' && subtotal > 800) {
-    return 100
-  }
-  return 0
-}
+  const threshold = Number(settings.freeDeliveryThreshold)
+  const standardFee = Number(settings.standardFee)
+  if (!Number.isFinite(threshold) || !Number.isFinite(standardFee)) return null
 
-export function getDeliveryFee(promoCode, subtotal) {
-  if (
-    subtotal === 0 ||
-    subtotal >= FREE_DELIVERY_THRESHOLD ||
-    promoCode === 'FREEDEL'
-  ) {
+  if (subtotal === 0 || subtotal >= threshold || freeDelivery) {
     return 0
   }
-  return DELIVERY_FEE
+
+  return standardFee
 }

@@ -21,137 +21,6 @@ import {
   X,
 } from 'lucide-react'
 
-const initialCustomers = [
-  {
-    id: 'C-1001',
-    name: 'Abebe Kebede',
-    email: 'abebe.kebede@email.com',
-    phone: '+251 911 234 567',
-    area: 'Bole',
-    orders: 22,
-    spent: 15400,
-    lastOrder: '2 days ago',
-    tier: 'VIP',
-    status: 'Active',
-    createdAt: '2024-02-14',
-    addresses: ['Bole, near Friendship City Center', 'Bole Atlas'],
-    recentOrders: [
-      { id: 'GDS-2531', date: 'Nov 22, 2026', amount: 1250, status: 'Delivered' },
-      { id: 'GDS-2478', date: 'Nov 19, 2026', amount: 860, status: 'Delivered' },
-      { id: 'GDS-2412', date: 'Nov 15, 2026', amount: 1740, status: 'Delivered' },
-    ],
-  },
-  {
-    id: 'C-1002',
-    name: 'Selam Tesfaye',
-    email: 'selam.tesfaye@email.com',
-    phone: '+251 912 345 678',
-    area: 'Kazanchis',
-    orders: 17,
-    spent: 10800,
-    lastOrder: 'Yesterday',
-    tier: 'VIP',
-    status: 'Active',
-    createdAt: '2024-05-09',
-    addresses: ['Kazanchis, Guinea Conakry Street'],
-    recentOrders: [
-      { id: 'GDS-2530', date: 'Nov 23, 2026', amount: 740, status: 'Processing' },
-      { id: 'GDS-2491', date: 'Nov 20, 2026', amount: 1120, status: 'Delivered' },
-      { id: 'GDS-2438', date: 'Nov 16, 2026', amount: 950, status: 'Delivered' },
-    ],
-  },
-  {
-    id: 'C-1003',
-    name: 'Yared Lemma',
-    email: 'yared.lemma@email.com',
-    phone: '+251 913 456 789',
-    area: 'CMC',
-    orders: 14,
-    spent: 8200,
-    lastOrder: '4 days ago',
-    tier: 'VIP',
-    status: 'Active',
-    createdAt: '2024-07-22',
-    addresses: ['CMC, around Sunshine Real Estate'],
-    recentOrders: [
-      { id: 'GDS-2518', date: 'Nov 19, 2026', amount: 980, status: 'Delivered' },
-      { id: 'GDS-2463', date: 'Nov 17, 2026', amount: 540, status: 'Delivered' },
-      { id: 'GDS-2395', date: 'Nov 11, 2026', amount: 1320, status: 'Delivered' },
-    ],
-  },
-  {
-    id: 'C-1004',
-    name: 'Hiwot Abera',
-    email: 'hiwot.abera@email.com',
-    phone: '+251 914 567 890',
-    area: 'Sarbet',
-    orders: 1,
-    spent: 780,
-    lastOrder: 'Today',
-    tier: 'New',
-    status: 'Active',
-    createdAt: '2026-11-18',
-    addresses: ['Sarbet, Africa Avenue'],
-    recentOrders: [
-      { id: 'GDS-2529', date: 'Nov 23, 2026', amount: 780, status: 'Processing' },
-    ],
-  },
-  {
-    id: 'C-1005',
-    name: 'Mesfin Tadesse',
-    email: 'mesfin.tadesse@email.com',
-    phone: '+251 915 678 901',
-    area: 'Piassa',
-    orders: 11,
-    spent: 6340,
-    lastOrder: '1 week ago',
-    tier: 'Regular',
-    status: 'Active',
-    createdAt: '2024-08-03',
-    addresses: ['Piassa, near St. George Cathedral'],
-    recentOrders: [
-      { id: 'GDS-2484', date: 'Nov 16, 2026', amount: 680, status: 'Delivered' },
-      { id: 'GDS-2391', date: 'Nov 12, 2026', amount: 925, status: 'Delivered' },
-      { id: 'GDS-2314', date: 'Nov 05, 2026', amount: 460, status: 'Delivered' },
-    ],
-  },
-  {
-    id: 'C-1006',
-    name: 'Tigist Hailu',
-    email: 'tigist.hailu@email.com',
-    phone: '+251 916 789 012',
-    area: 'Bole',
-    orders: 8,
-    spent: 4200,
-    lastOrder: '3 days ago',
-    tier: 'Regular',
-    status: 'Active',
-    createdAt: '2025-01-17',
-    addresses: ['Bole, Woreda 03'],
-    recentOrders: [
-      { id: 'GDS-2522', date: 'Nov 20, 2026', amount: 510, status: 'Delivered' },
-      { id: 'GDS-2450', date: 'Nov 14, 2026', amount: 720, status: 'Delivered' },
-    ],
-  },
-  {
-    id: 'C-1007',
-    name: 'Dawit Bekele',
-    email: 'dawit.bekele@email.com',
-    phone: '+251 917 890 123',
-    area: 'Kazanchis',
-    orders: 6,
-    spent: 3200,
-    lastOrder: '2 weeks ago',
-    tier: 'Regular',
-    status: 'Suspended',
-    createdAt: '2025-03-26',
-    addresses: ['Kazanchis, near UNECA'],
-    recentOrders: [
-      { id: 'GDS-2376', date: 'Nov 09, 2026', amount: 890, status: 'Delivered' },
-      { id: 'GDS-2298', date: 'Nov 02, 2026', amount: 420, status: 'Delivered' },
-    ],
-  },
-]
 
 const segments = ['All', 'Active', 'VIP', 'New', 'Suspended']
 const avatarColors = [
@@ -448,10 +317,10 @@ function CustomerDrawer({ customer, onClose, onToggleStatus }) {
         </div>
         <div className="flex flex-col gap-3 border-t border-gray-100 p-5 sm:flex-row sm:px-7">
           <a
-            href={`mailto:${customer.email}?subject=${encodeURIComponent('A fresh offer from GROCERY DELIVERY')}&body=${encodeURIComponent('Enjoy 10% off your next grocery order with promo code FRESH10.')}`}
+            href={`mailto:${customer.email}`}
             className="inline-flex flex-1 items-center justify-center rounded-xl border border-[#0B4B8C]/30 px-4 py-2.5 text-sm font-semibold text-[#0B4B8C] transition hover:bg-[#0B4B8C] hover:text-white"
           >
-            {t('common.sendPromoCode')}
+            Email customer
           </a>
           <button
             type="button"
@@ -473,7 +342,7 @@ function CustomerDrawer({ customer, onClose, onToggleStatus }) {
 function Customers() {
   const { t } = useLanguage()
   const toast = useToast()
-  const [customers, setCustomers] = useState(initialCustomers)
+  const [customers, setCustomers] = useState([])
   const [search, setSearch] = useState('')
   const [segment, setSegment] = useState('All')
   const [sort, setSort] = useState('spent')
@@ -491,14 +360,28 @@ function Customers() {
           email: customer.email,
           phone: customer.phone || '',
           area: customer.addresses?.[0]?.zone || '',
-          orders: 0,
-          spent: 0,
-          lastOrder: 'No orders yet',
-          tier: 'New',
+          orders: Number(customer.orderCount) || 0,
+          spent: Number(customer.totalSpent) || 0,
+          lastOrder: customer.recentOrders?.[0]?.date
+            ? new Date(customer.recentOrders[0].date).toLocaleDateString()
+            : 'No orders yet',
+          tier: ({ NEW: 'New', REGULAR: 'Regular', VIP: 'VIP' })[customer.loyaltyTier] || 'New',
           status: customer.status === 'SUSPENDED' ? 'Suspended' : 'Active',
           createdAt: customer.createdAt,
           addresses: (customer.addresses || []).map((address) => address.street),
-          recentOrders: [],
+          recentOrders: (customer.recentOrders || []).map((order) => ({
+            ...order,
+            date: new Date(order.date).toLocaleDateString(),
+            amount: Number(order.amount),
+            status: ({
+              PLACED: 'Pending',
+              CONFIRMED: 'Processing',
+              PACKED: 'Processing',
+              OUT_FOR_DELIVERY: 'On The Way',
+              DELIVERED: 'Delivered',
+              CANCELED: 'Canceled',
+            })[order.status] || order.status,
+          })),
         })))
       })
       .catch((error) => toast.error(getApiErrorMessage(error, 'Could not load customers.')))

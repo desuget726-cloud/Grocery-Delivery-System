@@ -1,6 +1,7 @@
-import { ArrowRight, HandCoins, Leaf, Mail, MapPin, Truck, UsersRound, Zap } from 'lucide-react'
+import { ArrowRight, HandCoins, Leaf, Mail, MapPin, Truck, Zap } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { useState } from 'react'
+import { useStoreSettings } from '../../context/StoreSettingsContext.jsx'
 
 const values = [
   {
@@ -11,9 +12,9 @@ const values = [
   },
   {
     icon: Truck,
-    title: '30-Min Express Delivery',
+    title: 'Convenient Local Delivery',
     description:
-      'Our local delivery teams bring your essentials to homes across Addis Ababa.',
+      'Our delivery team brings everyday essentials directly to your door.',
   },
   {
     icon: HandCoins,
@@ -23,31 +24,8 @@ const values = [
   },
 ]
 
-const stats = [
-  {
-    value: '5,000+',
-    label: 'Happy Families',
-    icon: UsersRound,
-    iconClassName: 'bg-[#0E532B]/10 text-[#0E532B]',
-    valueClassName: 'text-[#0E532B]',
-  },
-  {
-    value: '8+',
-    label: 'Addis Ababa Zones',
-    icon: MapPin,
-    iconClassName: 'bg-[#F04E00]/10 text-[#F04E00]',
-    valueClassName: 'text-[#F04E00]',
-  },
-  {
-    value: '99.2%',
-    label: 'On-Time Delivery',
-    icon: Truck,
-    iconClassName: 'bg-[#0B4B8C]/10 text-[#0B4B8C]',
-    valueClassName: 'text-[#0B4B8C]',
-  },
-]
-
 function AboutUs() {
+  const storeSettings = useStoreSettings()
   const [heroImageFailed, setHeroImageFailed] = useState(false)
 
   return (
@@ -60,7 +38,7 @@ function AboutUs() {
         <div className="relative z-10 max-w-3xl lg:col-span-7">
           <p className="inline-flex items-center gap-2 rounded-full bg-[#0B4B8C]/10 px-3.5 py-1.5 text-xs font-bold uppercase tracking-wider text-[#0B4B8C]">
             <MapPin aria-hidden="true" size={14} />
-            Addis Ababa, Ethiopia
+            {storeSettings?.warehouseAddress || 'Location unavailable'}
           </p>
           <h1 className="mt-5 text-3xl font-extrabold leading-tight tracking-tight text-[#0E532B] sm:text-5xl">
             GROCERY DELIVERY SYSTEM
@@ -70,7 +48,7 @@ function AboutUs() {
             <span className="text-[#0B4B8C]">•</span> Direct
           </p>
           <p className="mt-5 max-w-2xl text-base leading-7 text-gray-600 sm:text-lg">
-            We make it easier for Addis Ababa families to enjoy fresh food and
+            We make it easier for local families to enjoy fresh food and
             everyday essentials. By bringing local market care together with
             convenient delivery, we help good groceries get from our shelves to
             your door.
@@ -90,7 +68,7 @@ function AboutUs() {
             )}
             <div className="absolute bottom-3 left-3 flex w-max max-w-[calc(100%-1.5rem)] items-center gap-2 rounded-2xl border border-white/70 bg-white px-4 py-3 text-sm font-bold text-[#0E532B] shadow-xl sm:bottom-4 sm:left-4">
               <Zap aria-hidden="true" size={18} className="shrink-0 fill-[#F04E00] text-[#F04E00]" />
-              <span>Fast &amp; Fresh Across Addis Ababa</span>
+              <span>Fresh groceries, delivered</span>
             </div>
           </div>
         </div>
@@ -119,21 +97,6 @@ function AboutUs() {
             </article>
           ))}
         </div>
-      </section>
-
-      <section className="grid grid-cols-1 divide-y divide-gray-200/80 rounded-3xl border border-emerald-100 bg-gradient-to-r from-[#F3FAF6] via-white to-[#EEF6FA] px-6 py-8 shadow-sm sm:grid-cols-3 sm:divide-x sm:divide-y-0">
-        {stats.map(({ value, label, icon: Icon, iconClassName, valueClassName }) => (
-          <div
-            key={label}
-            className="flex flex-col items-center py-6 text-center first:pt-0 last:pb-0 sm:px-4 sm:py-0 sm:first:pl-0 sm:last:pr-0"
-          >
-            <span className={`mb-3 flex h-11 w-11 items-center justify-center rounded-full ${iconClassName}`}>
-              <Icon aria-hidden="true" size={20} />
-            </span>
-            <p className={`text-3xl font-extrabold ${valueClassName}`}>{value}</p>
-            <p className="mt-2 text-sm font-medium text-gray-600">{label}</p>
-          </div>
-        ))}
       </section>
 
       <section className="flex flex-col items-start justify-between gap-5 rounded-2xl border border-orange-100 bg-[#FFF4EC] p-6 sm:flex-row sm:items-center sm:p-8">

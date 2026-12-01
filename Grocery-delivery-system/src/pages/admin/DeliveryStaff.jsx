@@ -20,16 +20,25 @@ import {
   X,
   Zap,
 } from 'lucide-react'
+import { startTransition } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { Modal } from '../../components/admin/AdminUI.jsx'
 import { useLanguage } from '../../context/LanguageContext.jsx'
+import { useStoreSettings } from '../../context/StoreSettingsContext.jsx'
 import { useToast } from '../../context/ToastContext.jsx'
 import { deliveryStaff as deliveryStaffApi, getApiErrorMessage, orders as ordersApi, payments as paymentsApi } from '../../services/api.js'
 import { logAuditEvent } from '../../services/auditLog.js'
 import formatCurrency from '../../utils/formatCurrency.js'
 
-const zones = ['Bole', 'Kazanchis', 'CMC / Ayat', 'Sarbet', 'Piassa']
 const statuses = ['All', 'Available', 'On Delivery', 'Offline']
 const vehicleTypes = ['Motorbike', 'Delivery Van', 'Electric Scooter']
+const assignableOrderStatuses = new Set(['PLACED', 'CONFIRMED', 'PACKED', 'OUT_FOR_DELIVERY'])
+const orderStatusLabels = {
+  PLACED: 'Placed',
+  CONFIRMED: 'Confirm',
+  PACKED: 'Packed',
+  OUT_FOR_DELIVERY: 'On The Way',
+}
 
 const blankDraft = {
   name: '',
@@ -38,7 +47,7 @@ const blankDraft = {
   password: '',
   vehicle: 'Motorbike',
   plate: '',
-  zone: 'Bole',
+  zone: '',
   status: 'Available',
 }
 
@@ -130,7 +139,7 @@ function VehicleIcon({ vehicle, size = 17 }) {
   return <Bike aria-hidden="true" size={size} />
 }
 
-function RiderModal({ rider, draft, setDraft, onClose, onSave }) {
+function RiderModal({ rider, draft, setDraft, zones, onClose, onSave }) {
   const { t } = useLanguage()
   const update = (field) => (event) =>
     setDraft((current) => ({ ...current, [field]: event.target.value }))
@@ -209,11 +218,13 @@ function RiderModal({ rider, draft, setDraft, onClose, onSave }) {
           <label className="block text-sm font-medium text-gray-700">
             {t('delivery.assignedZone')}
             <select
+              required
               value={draft.zone}
               onChange={update('zone')}
               className="mt-1.5 w-full rounded-xl border border-gray-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-[#1E8E3E]"
             >
-              {zones.map((zone) => <option key={zone}>{zone}</option>)}
+              <option value="" disabled>Select a zone</option>
+              {[...new Set([draft.zone, ...zones].filter(Boolean))].map((zone) => <option key={zone}>{zone}</option>)}
             </select>
           </label>
           <label className="block text-sm font-medium text-gray-700">
@@ -247,18 +258,65 @@ function RiderModal({ rider, draft, setDraft, onClose, onSave }) {
   )
 }
 
-function AssignOrderModal({ rider, orders, onClose, onAssign }) {
+function AssignOrderModal({ rider, orders, isAssigning, onClose, onAssign }) {
   const { t } = useLanguage()
   const availableOrders = orders.filter((order) => !order.assignedRiderId)
+  const reassignableOrders = orders.filter(
+    (order) => order.assignedRiderId && order.assignedRiderId !== rider.id,
+  )
+  const [activeSection, setActiveSection] = useState(
+    () => availableOrders.length > 0 || reassignableOrders.length === 0 ? 'unassigned' : 'reassign',
+  )
+  const visibleOrders = activeSection === 'unassigned' ? availableOrders : reassignableOrders
+  const emptyTitle = orders.length === 0
+    ? 'No active orders available'
+    : activeSection === 'unassigned'
+      ? 'No unassigned active orders'
+      : 'No active orders to reassign'
+  const emptyDescription = orders.length === 0
+    ? 'There are no active orders to assign or reassign right now.'
+    : activeSection === 'unassigned'
+      ? reassignableOrders.length > 0
+        ? 'Active orders assigned to other riders are listed in the reassign section.'
+        : 'All active orders are already assigned to this rider.'
+      : availableOrders.length > 0
+        ? 'Unassigned active orders are listed in the unassigned section.'
+        : 'This rider already has every active order assigned to them.'
 
   return (
     <Modal title={`${t('delivery.assignOrder')} · ${rider.name}`} onClose={onClose} size="max-w-xl">
       <p className="mb-4 text-sm text-gray-500">
-        Choose an unassigned order for {rider.name}. The order will be added to their active route.
+        Choose an unassigned order or move an active order from another rider to {rider.name}.
       </p>
-      {availableOrders.length > 0 ? (
-        <div className="space-y-2">
-          {availableOrders.map((order) => (
+      <div className="mb-4 grid grid-cols-2 gap-2" aria-label="Order assignment sections">
+        <button
+          type="button"
+          aria-pressed={activeSection === 'unassigned'}
+          onClick={() => setActiveSection('unassigned')}
+          className={`rounded-lg px-3 py-2.5 text-left text-xs font-semibold transition sm:text-sm ${
+            activeSection === 'unassigned'
+              ? 'bg-[#1E8E3E] text-white'
+              : 'bg-gray-50 text-gray-600 hover:bg-gray-100'
+          }`}
+        >
+          Unassigned Orders <span className="ml-1 opacity-75">{availableOrders.length}</span>
+        </button>
+        <button
+          type="button"
+          aria-pressed={activeSection === 'reassign'}
+          onClick={() => setActiveSection('reassign')}
+          className={`rounded-lg px-3 py-2.5 text-left text-xs font-semibold transition sm:text-sm ${
+            activeSection === 'reassign'
+              ? 'bg-[#1E8E3E] text-white'
+              : 'bg-gray-50 text-gray-600 hover:bg-gray-100'
+          }`}
+        >
+          Active Orders to Reassign <span className="ml-1 opacity-75">{reassignableOrders.length}</span>
+        </button>
+      </div>
+      {visibleOrders.length > 0 ? (
+        <div className="max-h-[55vh] space-y-2 overflow-y-auto">
+          {visibleOrders.map((order) => (
             <div key={order.id} className="flex flex-col gap-3 rounded-xl border border-gray-100 p-3.5 sm:flex-row sm:items-center sm:justify-between">
               <div className="flex min-w-0 items-start gap-3">
                 <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-[#1E8E3E]">
@@ -267,17 +325,29 @@ function AssignOrderModal({ rider, orders, onClose, onAssign }) {
                 <div className="min-w-0">
                   <p className="text-sm font-bold text-[#0B4B8C]">{order.code || order.id}</p>
                   <p className="mt-0.5 truncate text-xs text-gray-500">{order.zone} · {order.address}</p>
-                  <p className="mt-1 text-[11px] text-gray-400">{order.paymentMethod}</p>
+                  <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <span className="text-[11px] font-medium text-gray-500">
+                      {orderStatusLabels[order.orderStatus] || order.orderStatus}
+                    </span>
+                    <span className="text-[11px] text-gray-400">{order.paymentMethod}</span>
+                    {order.assignedRiderId && (
+                      <span className="inline-flex flex-wrap items-center gap-1.5 text-[11px] text-gray-500">
+                        <span>Currently with {order.assignedRiderName}</span>
+                        <StatusPill status={order.assignedRiderAvailability} />
+                      </span>
+                    )}
+                  </div>
                 </div>
               </div>
               <div className="flex shrink-0 items-center justify-between gap-3 sm:justify-end">
                 <span className="text-sm font-bold text-[#0E532B]">{formatEtb(order.amount)}</span>
                 <button
                   type="button"
+                  disabled={isAssigning}
                   onClick={() => onAssign(order)}
-                  className="rounded-lg bg-[#1E8E3E] px-3 py-2 text-xs font-semibold text-white transition hover:bg-[#0E532B]"
+                  className="rounded-lg bg-[#1E8E3E] px-3 py-2 text-xs font-semibold text-white transition hover:bg-[#0E532B] disabled:cursor-wait disabled:opacity-60"
                 >
-                  {t('delivery.assign')}
+                  {order.assignedRiderId ? 'Reassign' : t('delivery.assign')}
                 </button>
               </div>
             </div>
@@ -286,8 +356,8 @@ function AssignOrderModal({ rider, orders, onClose, onAssign }) {
       ) : (
         <div className="rounded-xl border border-dashed border-gray-200 px-4 py-10 text-center">
           <CheckCircle aria-hidden="true" size={28} className="mx-auto text-[#1E8E3E]" />
-          <p className="mt-3 text-sm font-semibold text-gray-800">{t('delivery.allCaughtUp')}</p>
-          <p className="mt-1 text-xs text-gray-500">{t('delivery.noUnassignedOrders')}</p>
+          <p className="mt-3 text-sm font-semibold text-gray-800">{emptyTitle}</p>
+          <p className="mt-1 text-xs text-gray-500">{emptyDescription}</p>
         </div>
       )}
     </Modal>
@@ -440,6 +510,7 @@ function normalizeFleetRider(user, orders) {
     vehicle: user.vehicleType || 'Motorbike',
     plate: user.plateNumber || '',
     zone: user.assignedZone || '',
+    isActive: user.status === 'ACTIVE',
     isOnline: Boolean(user.isOnline),
     activeOrders: activeOrders.length,
     completed: deliveries.length,
@@ -459,20 +530,32 @@ function normalizeFleetRider(user, orders) {
   }
 }
 
-function normalizeUnassignedOrder(order) {
+function normalizeAssignableOrder(order) {
   return {
     id: order.id,
     code: order.code || order.id,
+    orderStatus: order.orderStatus,
     zone: order.deliveryZone || '',
     address: [order.deliveryZone, order.deliveryStreet].filter(Boolean).join(', '),
     amount: Number(order.total) || 0,
     paymentMethod: order.paymentMethod,
+    assignedRiderId: order.rider?.id || '',
+    assignedRiderName: order.rider?.fullName || '',
   }
+}
+
+function getRiderAvailability(rider) {
+  if (!rider) return 'Unknown'
+  if (!rider.isActive) return 'Inactive'
+  return rider.isOnline ? 'Available' : 'Offline'
 }
 
 function DeliveryStaff() {
   const { t } = useLanguage()
+  const storeSettings = useStoreSettings()
   const toast = useToast()
+  const location = useLocation()
+  const navigate = useNavigate()
   const [fleet, setFleet] = useState([])
   const [orders, setOrders] = useState([])
   const [loading, setLoading] = useState(true)
@@ -485,6 +568,11 @@ function DeliveryStaff() {
   const [draft, setDraft] = useState(blankDraft)
   const [riderModalOpen, setRiderModalOpen] = useState(false)
   const [assigningRiderId, setAssigningRiderId] = useState(null)
+  const [isAssigningOrder, setIsAssigningOrder] = useState(false)
+  const zones = (storeSettings?.zones || [])
+    .filter((zone) => typeof zone === 'string' || (zone && zone.active !== false))
+    .map((zone) => typeof zone === 'string' ? zone : zone.name)
+    .filter(Boolean)
 
   const refreshFleet = useCallback(async () => {
     setLoading(true)
@@ -494,10 +582,19 @@ function DeliveryStaff() {
         ordersApi.getAll(),
       ])
       const users = staffResponse.data.users || []
-      setFleet(users.map((user) => normalizeFleetRider(user, allOrders)))
+      const nextFleet = users.map((user) => normalizeFleetRider(user, allOrders))
+      const riderById = new Map(nextFleet.map((rider) => [rider.id, rider]))
+      setFleet(nextFleet)
       setOrders(allOrders
-        .filter((order) => !order.rider && !['Delivered', 'Canceled'].includes(order.status))
-        .map(normalizeUnassignedOrder))
+        .filter((order) => assignableOrderStatuses.has(order.orderStatus))
+        .map((order) => {
+          const normalizedOrder = normalizeAssignableOrder(order)
+          const assignedRider = riderById.get(normalizedOrder.assignedRiderId)
+          return {
+            ...normalizedOrder,
+            assignedRiderAvailability: getRiderAvailability(assignedRider),
+          }
+        }))
     } catch (error) {
       toast.error(getApiErrorMessage(error, 'Could not load delivery staff and orders.'))
     } finally {
@@ -527,11 +624,20 @@ function DeliveryStaff() {
   const onDeliveryCount = fleet.filter((rider) => rider.status === 'On Delivery').length
   const totalCod = fleet.reduce((total, rider) => total + Number(rider.codHeld || 0), 0)
 
-  const startAddRider = () => {
+  const startAddRider = useCallback(() => {
     setEditingRider(null)
     setDraft(blankDraft)
     setRiderModalOpen(true)
-  }
+  }, [])
+
+  useEffect(() => {
+    if (location.state?.quickCreateAction !== 'add-rider') return
+    if (!riderModalOpen) startTransition(startAddRider)
+    navigate(
+      { pathname: location.pathname, search: location.search, hash: location.hash },
+      { replace: true, state: null },
+    )
+  }, [location.hash, location.pathname, location.search, location.state, navigate, riderModalOpen, startAddRider])
 
   const startEditRider = (rider) => {
     setEditingRider(rider)
@@ -636,6 +742,7 @@ function DeliveryStaff() {
 
   const assignOrder = async (order) => {
     if (!assigningRider) return
+    setIsAssigningOrder(true)
     try {
       await ordersApi.assignRider(order.id, assigningRider.id)
       await refreshFleet()
@@ -643,6 +750,8 @@ function DeliveryStaff() {
       toast.success(`${assigningRider.name} assigned to ${order.code || order.id}.`)
     } catch (error) {
       toast.error(getApiErrorMessage(error, 'Unable to assign this order.'))
+    } finally {
+      setIsAssigningOrder(false)
     }
   }
 
@@ -692,7 +801,7 @@ function DeliveryStaff() {
     <div className="flex items-center gap-1">
       <button
         type="button"
-        disabled={rider.status === 'Offline'}
+        disabled={!rider.isActive || rider.status === 'Offline'}
         onClick={() => openAssignModal(rider)}
         className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-emerald-50 px-2.5 py-2 text-xs font-semibold text-[#0E532B] transition hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-40"
       >
@@ -970,7 +1079,7 @@ function DeliveryStaff() {
                 <div className="mt-4 flex gap-2">
                   <button
                     type="button"
-                    disabled={rider.status === 'Offline'}
+                    disabled={!rider.isActive || rider.status === 'Offline'}
                     onClick={() => openAssignModal(rider)}
                     className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#1E8E3E] px-3 py-2.5 text-sm font-semibold text-white transition hover:bg-[#0E532B] disabled:cursor-not-allowed disabled:opacity-40"
                   >
@@ -1017,14 +1126,16 @@ function DeliveryStaff() {
           rider={editingRider}
           draft={draft}
           setDraft={setDraft}
+          zones={zones}
           onClose={() => setRiderModalOpen(false)}
           onSave={saveRider}
         />
       )}
-      {assigningRider && assigningRider.status !== 'Offline' && (
+      {assigningRider && assigningRider.isActive && assigningRider.status !== 'Offline' && (
         <AssignOrderModal
           rider={assigningRider}
           orders={orders}
+          isAssigning={isAssigningOrder}
           onClose={() => setAssigningRiderId(null)}
           onAssign={assignOrder}
         />

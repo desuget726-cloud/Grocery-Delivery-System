@@ -2,10 +2,12 @@ import { useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { Minus, Plus, ShoppingCart, Trash2, X } from 'lucide-react'
 import { useCart } from '../context/CartContext.jsx'
+import { useStoreSettings } from '../context/StoreSettingsContext.jsx'
+import ImageWithFallback from './ImageWithFallback.jsx'
 import formatCurrency from '../utils/formatCurrency.js'
 
-const FREE_DELIVERY_THRESHOLD = 500
 function CartDrawer() {
+  const storeSettings = useStoreSettings()
   const {
     cart,
     closeCart,
@@ -15,11 +17,14 @@ function CartDrawer() {
     totalPrice,
     updateQuantity,
   } = useCart()
-  const remainingForFreeDelivery = Math.max(0, FREE_DELIVERY_THRESHOLD - totalPrice)
-  const deliveryProgress = Math.min(
-    100,
-    (totalPrice / FREE_DELIVERY_THRESHOLD) * 100,
-  )
+  const threshold = Number(storeSettings?.freeDeliveryThreshold)
+  const hasThreshold = Number.isFinite(threshold) && threshold > 0
+  const remainingForFreeDelivery = hasThreshold
+    ? Math.max(0, threshold - totalPrice)
+    : null
+  const deliveryProgress = hasThreshold
+    ? Math.min(100, (totalPrice / threshold) * 100)
+    : 0
 
   useEffect(() => {
     if (!isCartOpen) {
@@ -80,18 +85,22 @@ function CartDrawer() {
             <div className="border-b border-slate-100 px-5 py-4">
               <div className="flex items-center justify-between gap-3 text-sm">
                 <p className="font-semibold text-slate-800">
-                  {remainingForFreeDelivery > 0
-                    ? `Add ${formatCurrency(remainingForFreeDelivery)} more for FREE delivery!`
-                    : '🎉 You unlocked FREE delivery!'}
+                  {remainingForFreeDelivery === null
+                    ? 'Delivery threshold unavailable'
+                    : remainingForFreeDelivery > 0
+                      ? `Add ${formatCurrency(remainingForFreeDelivery)} more for FREE delivery!`
+                      : 'You unlocked FREE delivery!'}
                 </p>
-                <span className="shrink-0 text-xs text-slate-500">500 ETB</span>
+                {hasThreshold && (
+                  <span className="shrink-0 text-xs text-slate-500">{formatCurrency(threshold)}</span>
+                )}
               </div>
               <div
                 role="progressbar"
                 aria-label="Free delivery progress"
                 aria-valuemin={0}
-                aria-valuemax={FREE_DELIVERY_THRESHOLD}
-                aria-valuenow={Math.min(totalPrice, FREE_DELIVERY_THRESHOLD)}
+                aria-valuemax={hasThreshold ? threshold : undefined}
+                aria-valuenow={hasThreshold ? Math.min(totalPrice, threshold) : undefined}
                 className="mt-3 h-2 overflow-hidden rounded-full bg-slate-100"
               >
                 <div
@@ -100,7 +109,9 @@ function CartDrawer() {
                 />
               </div>
               <p className="mt-2 text-xs text-slate-500">
-                Free delivery on orders over 500 ETB
+                {hasThreshold
+                  ? `Free delivery on orders over ${formatCurrency(threshold)}`
+                  : 'Delivery information is unavailable'}
               </p>
             </div>
 
@@ -111,20 +122,11 @@ function CartDrawer() {
                     const image = item.image || item.imageUrl
                     return (
                       <li key={item.id} className="flex gap-3 py-4">
-                        {image ? (
-                          <img
-                            src={image}
-                            alt=""
-                            className="h-16 w-16 shrink-0 rounded-xl bg-emerald-50 object-cover"
-                          />
-                        ) : (
-                          <div
-                            aria-hidden="true"
-                            className="flex h-16 w-16 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700"
-                          >
-                            <ShoppingCart aria-hidden="true" size={20} />
-                          </div>
-                        )}
+                        <ImageWithFallback
+                          src={image}
+                          alt=""
+                          className="h-16 w-16 shrink-0 rounded-xl bg-emerald-50 object-cover"
+                        />
                         <div className="min-w-0 flex-1">
                           <h3 className="truncate font-semibold text-slate-900">
                             {item.name || item.title || 'Grocery item'}

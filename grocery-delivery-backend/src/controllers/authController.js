@@ -64,17 +64,27 @@ exports.login = async (req, res) => {
   }
   if (user.status === 'SUSPENDED') throw httpError(403, 'This account has been suspended')
   const response = authResponse(user)
-  if (user.role === 'ADMIN') {
-    await logAudit({
-      req,
-      user,
-      action: 'ADMIN_LOGIN',
-      entity: 'User',
-      entityId: user.id,
-      details: 'Administrator signed in.',
-    })
-  }
+  await logAudit({
+    req,
+    user,
+    action: 'LOGIN',
+    entity: 'User',
+    entityId: user.id,
+    details: `${user.role === 'ADMIN' ? 'Administrator' : user.role === 'DELIVERY' ? 'Delivery staff member' : 'Customer'} signed in.`,
+  })
   return res.json(response)
+}
+
+exports.logout = async (req, res) => {
+  await logAudit({
+    req,
+    user: req.user,
+    action: 'LOGOUT',
+    entity: 'User',
+    entityId: req.user.id,
+    details: 'User signed out.',
+  })
+  return res.json({ message: 'Signed out successfully' })
 }
 
 exports.me = async (req, res) => {
@@ -98,6 +108,14 @@ exports.updateProfile = async (req, res) => {
   }
   if (!Object.keys(data).length) throw httpError(400, 'Provide at least one profile field to update')
   const user = await prisma.user.update({ where: { id: req.user.id }, data, select: userSelect })
+  await logAudit({
+    req,
+    user: req.user,
+    action: 'UPDATE_PROFILE',
+    entity: 'User',
+    entityId: user.id,
+    details: `Updated profile fields: ${Object.keys(data).join(', ')}.`,
+  })
   return res.json({ user })
 }
 

@@ -8,7 +8,7 @@ const filters = ['All', 'Delivered']
 
 function History() {
   const { t } = useLanguage()
-  const { completedHistory } = useDelivery()
+  const { completedHistory, loading } = useDelivery()
   const [filter, setFilter] = useState('All')
   const visible = useMemo(
     () => completedHistory.filter((order) => filter === 'All' || order.status === filter),
@@ -81,7 +81,11 @@ function History() {
         ))}
       </div>
 
-      {visible.length === 0 ? (
+      {loading && visible.length === 0 ? (
+        <p role="status" className="mt-4 rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center text-sm text-slate-500">
+          Loading delivery history…
+        </p>
+      ) : visible.length === 0 ? (
         <p className="mt-4 rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center text-sm text-slate-500">
           Completed deliveries will appear here.
         </p>

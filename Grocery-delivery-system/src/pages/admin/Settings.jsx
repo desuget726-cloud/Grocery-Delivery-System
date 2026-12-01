@@ -9,7 +9,6 @@ import {
   LockKeyhole,
   MapPin,
   Plus,
-  RotateCcw,
   ShieldCheck,
   SlidersHorizontal,
   Store,
@@ -107,49 +106,48 @@ function fromApiSettings(record) {
   const zones = Array.isArray(record.zones)
     ? record.zones.map((zone, index) => {
         if (typeof zone !== 'string') return zone
-        const defaults = DEFAULT_SETTINGS.delivery.zones.find((item) => item.name === zone)
-        return defaults || { id: `zone-${index}`, name: zone, fee: 0, active: true }
+        return { id: `zone-${index}`, name: zone, fee: '', active: true }
       })
-    : DEFAULT_SETTINGS.delivery.zones
+    : []
   const timeSlots = Array.isArray(record.timeSlots)
     ? record.timeSlots.map((slot, index) => typeof slot === 'string'
         ? { id: `slot-${index}`, name: slot, hours: slot, active: true }
         : slot)
-    : DEFAULT_SETTINGS.delivery.timeSlots
+    : []
 
   return {
     ...DEFAULT_SETTINGS,
     storeProfile: {
       ...DEFAULT_SETTINGS.storeProfile,
-      name: record.storeName ?? DEFAULT_SETTINGS.storeProfile.name,
-      tagline: record.tagline ?? DEFAULT_SETTINGS.storeProfile.tagline,
-      supportEmail: record.supportEmail ?? DEFAULT_SETTINGS.storeProfile.supportEmail,
-      supportPhone: record.supportPhone ?? DEFAULT_SETTINGS.storeProfile.supportPhone,
-      address: record.warehouseAddress ?? DEFAULT_SETTINGS.storeProfile.address,
+      name: record.storeName ?? '',
+      tagline: record.tagline ?? '',
+      supportEmail: record.supportEmail ?? '',
+      supportPhone: record.supportPhone ?? '',
+      address: record.warehouseAddress ?? '',
       logo: record.logoUrl ?? '',
-      isOpen: record.isStoreOpen ?? DEFAULT_SETTINGS.storeProfile.isOpen,
-      maintenanceMessage: record.maintenanceMessage ?? DEFAULT_SETTINGS.storeProfile.maintenanceMessage,
+      isOpen: record.isStoreOpen === true,
+      maintenanceMessage: record.maintenanceMessage ?? '',
     },
     delivery: {
       ...DEFAULT_SETTINGS.delivery,
-      freeThreshold: Number(record.freeDeliveryThreshold ?? DEFAULT_SETTINGS.delivery.freeThreshold),
-      standardFee: Number(record.standardFee ?? DEFAULT_SETTINGS.delivery.standardFee),
-      expressFee: Number(record.expressFee ?? DEFAULT_SETTINGS.delivery.expressFee),
-      minimumOrder: Number(record.minOrderAmount ?? DEFAULT_SETTINGS.delivery.minimumOrder),
+      freeThreshold: Number(record.freeDeliveryThreshold),
+      standardFee: Number(record.standardFee),
+      expressFee: Number(record.expressFee),
+      minimumOrder: Number(record.minOrderAmount),
       zones,
       timeSlots,
     },
     payments: {
       ...DEFAULT_SETTINGS.payments,
-      telebirr: { ...DEFAULT_SETTINGS.payments.telebirr, active: paymentGateways.telebirr ?? true },
-      cbeBirr: { ...DEFAULT_SETTINGS.payments.cbeBirr, active: paymentGateways.cbeBirr ?? true },
-      chapa: { ...DEFAULT_SETTINGS.payments.chapa, active: paymentGateways.chapa ?? true },
-      cod: { ...DEFAULT_SETTINGS.payments.cod, active: paymentGateways.cashOnDelivery ?? paymentGateways.cod ?? true },
-      vatRate: Number(record.vatRate ?? 0.15) * 100,
+      telebirr: { ...DEFAULT_SETTINGS.payments.telebirr, active: paymentGateways.telebirr === true },
+      cbeBirr: { ...DEFAULT_SETTINGS.payments.cbeBirr, active: paymentGateways.cbeBirr === true },
+      chapa: { ...DEFAULT_SETTINGS.payments.chapa, active: paymentGateways.chapa === true },
+      cod: { ...DEFAULT_SETTINGS.payments.cod, active: paymentGateways.cashOnDelivery === true || paymentGateways.cod === true },
+      vatRate: Number(record.vatRate) * 100,
     },
     rules: {
       ...DEFAULT_SETTINGS.rules,
-      requireOtp: record.requireDeliveryOtp ?? DEFAULT_SETTINGS.rules.requireOtp,
+      requireOtp: record.requireDeliveryOtp === true,
     },
   }
 }
@@ -290,6 +288,7 @@ function Settings() {
   const [settings, setSettings] = useState(DEFAULT_SETTINGS)
   const [savedSettingsSnapshot, setSavedSettingsSnapshot] = useState('')
   const [loadingSettings, setLoadingSettings] = useState(true)
+  const [settingsLoadError, setSettingsLoadError] = useState(false)
   const [auditLogs, setAuditLogs] = useState([])
   const [auditLogsLoading, setAuditLogsLoading] = useState(false)
   const [auditLogsError, setAuditLogsError] = useState('')
@@ -306,7 +305,6 @@ function Settings() {
   const [passwordNotice, setPasswordNotice] = useState('')
   const [showPasswords, setShowPasswords] = useState(false)
   const [showGatewayKeys, setShowGatewayKeys] = useState({})
-  const [gatewayChecks, setGatewayChecks] = useState({})
   const hasUnsavedChanges = JSON.stringify(toApiSettings(settings)) !== savedSettingsSnapshot
 
   useEffect(() => {
@@ -319,7 +317,10 @@ function Settings() {
         setSavedSettingsSnapshot(JSON.stringify(toApiSettings(nextSettings)))
       })
       .catch((error) => {
-        if (active) toast.error(getApiErrorMessage(error, 'Could not load store settings.'))
+        if (active) {
+          setSettingsLoadError(true)
+          toast.error(getApiErrorMessage(error, 'Could not load store settings.'))
+        }
       })
       .finally(() => {
         if (active) setLoadingSettings(false)
@@ -375,6 +376,9 @@ function Settings() {
       const savedSettings = fromApiSettings(data.settings || {})
       setSettings(savedSettings)
       setSavedSettingsSnapshot(JSON.stringify(toApiSettings(savedSettings)))
+      window.dispatchEvent(new CustomEvent('grocery-store-settings-change', {
+        detail: { settings: data.settings },
+      }))
       window.dispatchEvent(
         new CustomEvent('grocery-store-status-change', {
           detail: { isOpen: savedSettings.storeProfile.isOpen },
@@ -393,7 +397,7 @@ function Settings() {
 
   const updateStoreAvailability = async (isOpen) => {
     try {
-      await settingsApi.update({
+      const { data } = await settingsApi.update({
         isStoreOpen: isOpen,
         maintenanceMessage: settings.storeProfile.maintenanceMessage,
       })
@@ -406,6 +410,9 @@ function Settings() {
         ...savedSnapshot,
         isStoreOpen: isOpen,
         maintenanceMessage: settings.storeProfile.maintenanceMessage,
+      }))
+      window.dispatchEvent(new CustomEvent('grocery-store-settings-change', {
+        detail: { settings: data.settings },
       }))
       window.dispatchEvent(
         new CustomEvent('grocery-store-status-change', { detail: { isOpen } }),
@@ -450,16 +457,6 @@ function Settings() {
     reader.readAsDataURL(file)
   }
 
-  const testGateway = (gateway, credentials) => {
-    if (!credentials.some((credential) => credential.trim())) {
-      setGatewayChecks((current) => ({ ...current, [gateway]: false }))
-      toast.error('Add gateway credentials before testing.')
-      return
-    }
-    setGatewayChecks((current) => ({ ...current, [gateway]: true }))
-    toast.success('Payment gateway credentials verified.')
-  }
-
   const sendTestNotification = async () => {
     const now = new Date()
     const notification = {
@@ -487,10 +484,18 @@ function Settings() {
     }
   }
 
-  const resetDefaults = () => {
-    if (!window.confirm(t('settings.resetConfirmation'))) return
-    persistSettings(DEFAULT_SETTINGS, t('settings.defaultsRestored'))
-    setZoneError('')
+  const discardUnsavedChanges = async () => {
+    if (!window.confirm('Discard unsaved changes and reload saved settings?')) return
+    try {
+      const { data } = await settingsApi.getPublic()
+      const savedSettings = fromApiSettings(data.settings)
+      setSettings(savedSettings)
+      setSavedSettingsSnapshot(JSON.stringify(toApiSettings(savedSettings)))
+      setZoneError('')
+      toast.info('Unsaved changes were discarded.')
+    } catch (error) {
+      toast.error(getApiErrorMessage(error, 'Could not reload saved store settings.'))
+    }
   }
 
   const addZone = (event) => {
@@ -746,7 +751,6 @@ function Settings() {
         value={settings.payments[gateway][field]}
         onChange={(value) => {
           updateNested('payments', gateway, field, value)
-          setGatewayChecks((current) => ({ ...current, [gateway]: false }))
         }}
         placeholder={placeholder}
         action={
@@ -764,7 +768,7 @@ function Settings() {
         }
       />
     )
-    const gatewayCard = (title, gateway, fields, credentials = []) => (
+    const gatewayCard = (title, gateway, fields) => (
       <section key={title} className="rounded-xl border border-slate-200 p-4">
         <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
           <div>
@@ -784,16 +788,8 @@ function Settings() {
         </div>
         <div className="mt-4 space-y-4">{fields}</div>
         {gateway !== 'cod' && (
-          <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-slate-100 pt-3">
-            <button type="button" onClick={() => testGateway(gateway, credentials)} className="inline-flex h-9 items-center rounded-lg border border-gray-300/80 bg-white px-3.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50">
-              Test Connection
-            </button>
-            {gatewayChecks[gateway] && (
-              <span role="status" className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-[#1E8E3E]">
-                <Check size={13} /> Gateway Reachable ✓
-              </span>
-            )}
-            <span className="text-[10px] text-slate-400">Local credential check; provider endpoint is not configured.</span>
+          <div className="mt-4 border-t border-slate-100 pt-3">
+            <span className="text-[10px] text-slate-400">Provider connectivity checks are not configured.</span>
           </div>
         )}
       </section>
@@ -804,10 +800,10 @@ function Settings() {
           <div className="grid gap-4 md:grid-cols-2">
             {gatewayCard('Telebirr', 'telebirr', (
               secretField('telebirr', 'credential', 'Shortcode / App ID', 'Enter Telebirr shortcode')
-            ), [settings.payments.telebirr.credential])}
+            ))}
             {gatewayCard('CBE Birr', 'cbeBirr', (
               secretField('cbeBirr', 'credential', 'Merchant Account', 'Enter merchant account')
-            ), [settings.payments.cbeBirr.credential])}
+            ))}
             {gatewayCard('Chapa Card / Bank', 'chapa', (
               <>
                 {secretField('chapa', 'publicKey', 'Public Key', 'pk_test_...')}
@@ -821,7 +817,7 @@ function Settings() {
                   </span>
                 </label>
               </>
-            ), [settings.payments.chapa.publicKey])}
+            ))}
             {gatewayCard('Cash on Delivery (COD)', 'cod', (
               <Field label="Max COD Order Limit" suffix="ETB" type="number" min="0" value={settings.payments.cod.maxLimit} onChange={(value) => updateNested('payments', 'cod', 'maxLimit', value)} />
             ))}
@@ -1017,6 +1013,18 @@ function Settings() {
     }
   }
 
+  if (loadingSettings) {
+    return <p className="rounded-2xl bg-white p-8 text-center text-slate-500">Loading store settings…</p>
+  }
+
+  if (settingsLoadError) {
+    return (
+      <p role="alert" className="rounded-2xl border border-rose-200 bg-rose-50 p-6 text-sm text-rose-700">
+        Store settings are unavailable. No settings have been changed.
+      </p>
+    )
+  }
+
   return (
     <div className="w-full min-w-0 pb-4">
       <header className="w-full flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4">
@@ -1035,11 +1043,11 @@ function Settings() {
           )}
           <button
             type="button"
-            onClick={resetDefaults}
-            disabled={loadingSettings}
+            onClick={discardUnsavedChanges}
+            disabled={loadingSettings || !hasUnsavedChanges}
             className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-gray-200 bg-white px-4 text-sm font-semibold text-gray-700 transition hover:border-orange-200 hover:bg-orange-50 hover:text-[#F04E00]"
           >
-            <RotateCcw size={15} /> {t('Reset Defaults')}
+            {t('Discard Changes')}
           </button>
           <button
             type="button"

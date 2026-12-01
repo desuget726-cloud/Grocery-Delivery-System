@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
-import { wishlist as wishlistApi, getApiErrorMessage } from '../services/api.js'
+import { wishlist as wishlistApi, getApiErrorMessage, normalizeRole } from '../services/api.js'
 import { logAuditEvent } from '../services/auditLog.js'
 import { useAuth } from './AuthContext.jsx'
 import { useToast } from './ToastContext.jsx'
@@ -9,9 +9,11 @@ const WishlistContext = createContext(null)
 export function WishlistProvider({ children }) {
   const toast = useToast()
   const { isAuthenticated, user } = useAuth()
+  const isCustomer = isAuthenticated && normalizeRole(user?.role) === 'customer'
   const [wishlistItems, setWishlistItems] = useState([])
   const [loading, setLoading] = useState(false)
   const wishlistRef = useRef(wishlistItems)
+  const refreshRequestRef = useRef(0)
 
   const commitWishlist = useCallback((items) => {
     wishlistRef.current = items
@@ -19,19 +21,24 @@ export function WishlistProvider({ children }) {
   }, [])
 
   const refreshWishlist = useCallback(async () => {
-    if (!isAuthenticated) {
+    const requestId = ++refreshRequestRef.current
+    if (!isCustomer) {
       commitWishlist([])
+      setLoading(false)
       return
     }
     setLoading(true)
     try {
-      commitWishlist(await wishlistApi.getAll())
+      const items = await wishlistApi.getAll()
+      if (requestId === refreshRequestRef.current) commitWishlist(items)
     } catch (error) {
-      toast.error(getApiErrorMessage(error, 'Could not load your wishlist.'))
+      if (requestId === refreshRequestRef.current) {
+        toast.error(getApiErrorMessage(error, 'Could not load your wishlist.'))
+      }
     } finally {
-      setLoading(false)
+      if (requestId === refreshRequestRef.current) setLoading(false)
     }
-  }, [commitWishlist, isAuthenticated, toast])
+  }, [commitWishlist, isCustomer, toast])
 
   useEffect(() => {
     Promise.resolve().then(refreshWishlist)
@@ -41,9 +48,14 @@ export function WishlistProvider({ children }) {
     if (!product || !product.id || !product.name) {
       throw new TypeError('A valid product is required to update the wishlist')
     }
-    if (!isAuthenticated) {
-      toast.warning('Sign in to save products to your wishlist.')
-      throw new Error('You must be signed in to update your wishlist.')
+    if (!isCustomer) {
+      commitWishlist([])
+      if (!isAuthenticated) {
+        toast.warning('Sign in to save products to your wishlist.')
+        throw new Error('You must be signed in to update your wishlist.')
+      }
+      toast.warning('Wishlist is only available to customer accounts.')
+      return
     }
 
     const removing = wishlistRef.current.some((item) => item.id === product.id)
@@ -65,7 +77,7 @@ export function WishlistProvider({ children }) {
       toast.error(message)
       throw new Error(message, { cause: error })
     }
-  }, [commitWishlist, isAuthenticated, toast])
+  }, [commitWishlist, isAuthenticated, isCustomer, toast])
 
   const removeFromWishlist = useCallback(async (id) => {
     const product = wishlistRef.current.find((item) => item.id === id)
@@ -74,7 +86,7 @@ export function WishlistProvider({ children }) {
   }, [toggleWishlist])
 
   const clearWishlist = useCallback(async () => {
-    if (!isAuthenticated) {
+    if (!isCustomer) {
       commitWishlist([])
       return
     }
@@ -90,7 +102,7 @@ export function WishlistProvider({ children }) {
       toast.error(message)
       throw new Error(message, { cause: error })
     }
-  }, [commitWishlist, isAuthenticated, refreshWishlist, toast])
+  }, [commitWishlist, isCustomer, refreshWishlist, toast])
 
   const isInWishlist = useCallback(
     (id) => wishlistItems.some((item) => item.id === id),

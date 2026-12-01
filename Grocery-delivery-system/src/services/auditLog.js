@@ -12,6 +12,7 @@ function getCurrentActor() {
       return {
         id: record.user.id,
         name: record.user.fullName || record.user.email || 'Unknown user',
+        email: record.user.email || '',
         role: record.user.role || 'unknown',
       }
     }

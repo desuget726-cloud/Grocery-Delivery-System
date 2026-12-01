@@ -8,40 +8,54 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../../context/AuthContext.jsx'
 import { useCart } from '../../context/CartContext.jsx'
+import { useStoreSettings } from '../../context/StoreSettingsContext.jsx'
 import { useToast } from '../../context/ToastContext.jsx'
 import { getApiErrorMessage, orders as ordersApi, payments as paymentsApi } from '../../services/api.js'
 import { getDeliveryFee } from '../../utils/cartPricing.js'
 import formatCurrency from '../../utils/formatCurrency.js'
 
-const deliveryZones = ['Bole', 'Kazanchis', 'CMC / Ayat', 'Sarbet', 'Piassa']
-const deliverySlots = [
-  'Express (30–45 mins)',
-  'Morning (8AM–11AM)',
-  'Afternoon (12PM–4PM)',
-  'Evening (5PM–9PM)',
-]
-const paymentMethods = ['Chapa Card', 'Cash on Delivery']
-
 function Checkout() {
   const toast = useToast()
+  const storeSettings = useStoreSettings()
   const { cart, totalPrice, clearCart, promoCode, coupon } = useCart()
   const { user } = useAuth()
   const [paymentMethod, setPaymentMethod] = useState('Cash on Delivery')
-  const [deliverySlot, setDeliverySlot] = useState(deliverySlots[0])
+  const [deliverySlot, setDeliverySlot] = useState('')
   const [errorMessage, setErrorMessage] = useState('')
   const [placedOrder, setPlacedOrder] = useState(null)
   const [isProcessing, setIsProcessing] = useState(false)
   const [paymentError, setPaymentError] = useState('')
+  const deliveryZones = (storeSettings?.zones || [])
+    .filter((zone) => typeof zone === 'string' || (zone && zone.active !== false))
+    .map((zone) => typeof zone === 'string' ? zone : zone.name)
+    .filter(Boolean)
+  const deliverySlots = (storeSettings?.timeSlots || [])
+    .filter((slot) => typeof slot === 'string' || (slot && slot.active !== false))
+    .map((slot) => typeof slot === 'string' ? slot : slot.name)
+    .filter(Boolean)
+  const paymentMethods = [
+    storeSettings?.paymentGateways?.chapa === true && 'Chapa Card',
+    storeSettings?.paymentGateways?.cashOnDelivery === true && 'Cash on Delivery',
+  ].filter(Boolean)
+  const activePaymentMethod = paymentMethods.includes(paymentMethod)
+    ? paymentMethod
+    : paymentMethods[0] || ''
+  const activeDeliverySlot = deliverySlots.includes(deliverySlot)
+    ? deliverySlot
+    : deliverySlots[0] || ''
   const discount = coupon?.discountType === 'PERCENTAGE'
     ? Math.min(totalPrice, totalPrice * Number(coupon.value) / 100)
     : coupon?.discountType === 'FIXED'
       ? Math.min(totalPrice, Number(coupon.value))
       : 0
   const deliveryFee = getDeliveryFee(
-    coupon?.discountType === 'FREE_DELIVERY' ? 'FREEDEL' : '',
+    storeSettings,
     totalPrice,
+    coupon?.discountType === 'FREE_DELIVERY',
   )
-  const total = Math.max(0, totalPrice - discount) + deliveryFee
+  const total = deliveryFee === null
+    ? null
+    : Math.max(0, totalPrice - discount) + deliveryFee
 
   const handleSubmit = async (event) => {
     event.preventDefault()
@@ -49,6 +63,12 @@ function Checkout() {
 
     if (cart.length === 0) {
       const message = 'Your cart is empty. Add items before placing an order.'
+      setErrorMessage(message)
+      toast.error(message)
+      return
+    }
+    if (!storeSettings || deliveryZones.length === 0 || deliverySlots.length === 0 || paymentMethods.length === 0 || deliveryFee === null) {
+      const message = 'Delivery settings are unavailable. Please try again later.'
       setErrorMessage(message)
       toast.error(message)
       return
@@ -85,13 +105,13 @@ function Checkout() {
         deliveryZone: zone,
         deliveryStreet: street,
         customerPhone: phone,
-        timeSlot: deliverySlot,
-        paymentMethod: paymentMethod === 'Cash on Delivery' ? 'COD' : 'CHAPA',
+        timeSlot: activeDeliverySlot,
+        paymentMethod: activePaymentMethod === 'Cash on Delivery' ? 'COD' : 'CHAPA',
         couponCode: promoCode || undefined,
       })
       const order = data.order
       clearCart()
-      if (paymentMethod === 'Cash on Delivery') {
+      if (activePaymentMethod === 'Cash on Delivery') {
         setPlacedOrder(order)
         toast.success(`Order ${order.code || order.id} placed successfully.`)
         return
@@ -134,7 +154,7 @@ function Checkout() {
   }
 
   if (placedOrder) {
-    const isCashOnDelivery = placedOrder.paymentMethod === 'Cash on Delivery'
+    const isCashOnDelivery = ['COD', 'Cash on Delivery'].includes(placedOrder.paymentMethod)
     const orderCode = placedOrder.code || placedOrder.id
     return (
       <section className="mx-auto w-full max-w-2xl rounded-3xl border border-emerald-100 bg-white px-6 py-12 text-center shadow-sm sm:px-10">
@@ -315,7 +335,7 @@ function Checkout() {
                 <label
                   key={slot}
                   className={`flex cursor-pointer items-center gap-3 rounded-xl border p-3 text-sm transition ${
-                    deliverySlot === slot
+                    activeDeliverySlot === slot
                       ? 'border-[#1E8E3E] bg-[#1E8E3E]/5 text-[#0E532B]'
                       : 'border-slate-200 text-slate-700 hover:border-[#1E8E3E]/50'
                   }`}
@@ -324,7 +344,7 @@ function Checkout() {
                     type="radio"
                     name="deliverySlot"
                     value={slot}
-                    checked={deliverySlot === slot}
+                    checked={activeDeliverySlot === slot}
                     onChange={() => setDeliverySlot(slot)}
                     className="h-4 w-4 accent-[#1E8E3E]"
                   />
@@ -341,7 +361,7 @@ function Checkout() {
                 <label
                   key={method}
                   className={`flex cursor-pointer items-center gap-3 rounded-xl border p-4 transition ${
-                    paymentMethod === method
+                    activePaymentMethod === method
                       ? 'border-[#1E8E3E] bg-[#1E8E3E]/5'
                       : 'border-slate-200 hover:border-[#1E8E3E]/50'
                   }`}
@@ -350,7 +370,7 @@ function Checkout() {
                     type="radio"
                     name="paymentMethod"
                     value={method}
-                    checked={paymentMethod === method}
+                    checked={activePaymentMethod === method}
                     onChange={() => setPaymentMethod(method)}
                     className="h-4 w-4 accent-[#1E8E3E]"
                   />
@@ -394,21 +414,21 @@ function Checkout() {
             </div>
             <div className="flex justify-between gap-3 text-slate-600">
               <dt>Delivery Fee</dt>
-              <dd>{deliveryFee === 0 ? 'Free' : formatCurrency(deliveryFee)}</dd>
+              <dd>{deliveryFee === null ? 'Unavailable' : deliveryFee === 0 ? 'Free' : formatCurrency(deliveryFee)}</dd>
             </div>
             <div className="flex justify-between gap-3 border-t border-slate-100 pt-4 text-base font-bold text-[#0E532B]">
               <dt>Total</dt>
-              <dd>{formatCurrency(total)}</dd>
+              <dd>{total === null ? '—' : formatCurrency(total)}</dd>
             </div>
           </dl>
           <button
             type="submit"
-            disabled={isProcessing}
+            disabled={isProcessing || deliveryFee === null || deliveryZones.length === 0 || deliverySlots.length === 0 || paymentMethods.length === 0}
             className="mt-6 w-full rounded-xl bg-[#1E8E3E] px-4 py-3 font-bold text-white transition hover:bg-[#0E532B]"
           >
-            {isProcessing ? 'Placing order…' : paymentMethod === 'Cash on Delivery'
+            {isProcessing ? 'Placing order…' : activePaymentMethod === 'Cash on Delivery'
               ? 'Place Order (Cash on Delivery)'
-              : `Pay ${formatCurrency(total)}`}
+              : `Pay ${total === null ? '—' : formatCurrency(total)}`}
           </button>
           <p className="mt-3 text-center text-xs text-slate-500">
             Order inventory and payment are processed securely by the backend.

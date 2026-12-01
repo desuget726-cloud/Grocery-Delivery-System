@@ -1,47 +1,22 @@
-import { Clock3, Mail, MapPin, Navigation, Phone, Send, Star } from 'lucide-react'
+import { Mail, MapPin, Navigation, Phone, Send, Star } from 'lucide-react'
 import { useState } from 'react'
+import { useStoreSettings } from '../../context/StoreSettingsContext.jsx'
 import { useToast } from '../../context/ToastContext.jsx'
 import { getApiErrorMessage, support as supportApi } from '../../services/api.js'
 
 const initialForm = {
   fullName: '',
   email: '',
-  phone: '+251 ',
+  phone: '',
   orderId: '',
   topic: '',
   message: '',
 }
 
-const contactDetails = [
-  {
-    icon: MapPin,
-    title: 'Visit us',
-    value: 'Bole Road, Addis Ababa, Ethiopia',
-  },
-  {
-    icon: Phone,
-    title: 'Call our team',
-    value: '+251 962714305',
-    href: 'tel:+251962714305',
-  },
-  {
-    icon: Mail,
-    title: 'Email support',
-    value: 'desuget726@gmail.com',
-    href: 'mailto:desuget726@gmail.com',
-  },
-  {
-    icon: Clock3,
-    title: 'Operating hours',
-    value: '7:00 AM – 10:00 PM Daily',
-  },
-]
-
 const faqs = [
   {
     question: 'Where do you deliver?',
-    answer:
-      'We currently deliver across 8+ zones in Addis Ababa. Enter your address at checkout to confirm service in your area.',
+    answer: 'Choose a delivery zone at checkout to confirm service in your area.',
   },
   {
     question: 'How can I check my order status?',
@@ -57,9 +32,29 @@ const faqs = [
 
 function ContactUs() {
   const toast = useToast()
+  const storeSettings = useStoreSettings()
   const [form, setForm] = useState(initialForm)
   const [errorMessage, setErrorMessage] = useState('')
   const [successMessage, setSuccessMessage] = useState('')
+  const contactDetails = [
+    storeSettings?.warehouseAddress && {
+      icon: MapPin,
+      title: 'Visit us',
+      value: storeSettings.warehouseAddress,
+    },
+    storeSettings?.supportPhone && {
+      icon: Phone,
+      title: 'Call our team',
+      value: storeSettings.supportPhone,
+      href: `tel:${storeSettings.supportPhone.replace(/\s/g, '')}`,
+    },
+    storeSettings?.supportEmail && {
+      icon: Mail,
+      title: 'Email support',
+      value: storeSettings.supportEmail,
+      href: `mailto:${storeSettings.supportEmail}`,
+    },
+  ].filter(Boolean)
 
   const handleChange = (event) => {
     const { name, value } = event.target
@@ -86,7 +81,7 @@ function ContactUs() {
       return
     }
     if (!/^\+251\d{9}$/.test(normalizedPhone)) {
-      rejectSubmission('Enter a valid Ethiopian phone number, such as +251 962714305.')
+      rejectSubmission('Enter a valid Ethiopian phone number.')
       return
     }
     if (normalizedOrderId && !/^GDS-[A-Z0-9-]+$/i.test(normalizedOrderId)) {
@@ -148,6 +143,11 @@ function ContactUs() {
               Get in touch
             </h2>
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-1">
+              {contactDetails.length === 0 && (
+                <p className="rounded-2xl border border-slate-200 bg-white p-4 text-sm text-slate-600">
+                  Contact information is unavailable.
+                </p>
+              )}
               {contactDetails.map(({ icon: Icon, title, value, href }) => {
                 const content = (
                   <>
