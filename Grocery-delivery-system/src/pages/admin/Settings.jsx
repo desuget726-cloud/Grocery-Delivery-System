@@ -804,7 +804,7 @@ function Settings() {
             {gatewayCard('CBE Birr', 'cbeBirr', (
               secretField('cbeBirr', 'credential', 'Merchant Account', 'Enter merchant account')
             ))}
-            {gatewayCard('Chapa Card / Bank', 'chapa', (
+            {gatewayCard('Chapa (Telebirr, CBE Birr & Cards)', 'chapa', (
               <>
                 {secretField('chapa', 'publicKey', 'Public Key', 'pk_test_...')}
                 <label className="block">

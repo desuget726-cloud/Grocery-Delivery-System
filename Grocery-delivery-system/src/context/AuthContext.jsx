@@ -153,6 +153,26 @@ export function AuthProvider({ children }) {
     }
   }
 
+  const googleLogin = async (credential, rememberMe = false) => {
+    setLoading(true)
+    try {
+      if (typeof credential !== 'string' || !credential.trim()) {
+        throw new Error('Google did not return a valid sign-in credential.')
+      }
+      const { data } = await authApi.google(credential)
+      const record = saveAuthResponse(data, rememberMe)
+      logAuditEvent({ action: 'Signed in with Google', category: 'Account', resource: 'Account' })
+      toast.success('Signed in with Google.')
+      return { user: record.user, redirectTo: getRoleRedirectPath(record.user.role) }
+    } catch (error) {
+      const message = getApiErrorMessage(error, 'Unable to sign in with Google.')
+      toast.error(message)
+      throw new Error(message, { cause: error })
+    } finally {
+      setLoading(false)
+    }
+  }
+
   const register = async ({ fullName, email, phone, password }) => {
     setLoading(true)
     try {
@@ -223,8 +243,8 @@ export function AuthProvider({ children }) {
 
   const verifyPasswordResetOtp = async (email, otp) => {
     try {
-      await authApi.verifyOtp(email.trim().toLowerCase(), otp)
-      return true
+      const { data } = await authApi.verifyOtp(email.trim().toLowerCase(), otp)
+      return data.resetToken
     } catch (error) {
       const message = getApiErrorMessage(error, 'The verification code is invalid or expired.')
       toast.error(message)
@@ -232,9 +252,9 @@ export function AuthProvider({ children }) {
     }
   }
 
-  const resetPassword = async (email, otp, newPassword) => {
+  const resetPassword = async (resetToken, newPassword) => {
     try {
-      await authApi.resetPassword(email.trim().toLowerCase(), otp, newPassword)
+      await authApi.resetPassword(resetToken, newPassword)
       toast.success('Your password has been updated.')
     } catch (error) {
       const message = getApiErrorMessage(error, 'Unable to reset your password.')
@@ -287,6 +307,7 @@ export function AuthProvider({ children }) {
     user: authRecord.user,
     token: authRecord.token,
     login,
+    googleLogin,
     register,
     requestPasswordReset,
     verifyPasswordResetOtp,

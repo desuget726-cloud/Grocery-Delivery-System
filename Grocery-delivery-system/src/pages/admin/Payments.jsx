@@ -24,7 +24,7 @@ import { getApiErrorMessage, orders as ordersApi, payments as paymentsApi } from
 import formatCurrency from '../../utils/formatCurrency.js'
 
 
-const methods = ['Telebirr', 'CBE Birr', 'Chapa Card', 'Cash on Delivery']
+const methods = ['Telebirr', 'CBE Birr', 'Chapa', 'Cash on Delivery']
 const statuses = ['All', 'Completed', 'Pending', 'Refunded', 'Failed']
 const dateRanges = ['Today', 'This Week', 'This Month']
 const statusClassNames = {
@@ -36,13 +36,13 @@ const statusClassNames = {
 const methodStyles = {
   Telebirr: 'bg-blue-50 text-[#0B4B8C]',
   'CBE Birr': 'bg-blue-50 text-[#0B4B8C]',
-  'Chapa Card': 'bg-emerald-50 text-[#1E8E3E]',
+  Chapa: 'bg-emerald-50 text-[#1E8E3E]',
   'Cash on Delivery': 'bg-orange-50 text-[#F04E00]',
 }
 const methodIcons = {
   Telebirr: Smartphone,
   'CBE Birr': Banknote,
-  'Chapa Card': CreditCard,
+  Chapa: CreditCard,
   'Cash on Delivery': Banknote,
 }
 const money = formatCurrency
@@ -112,7 +112,7 @@ function Payments() {
         setTransactions(orders.flatMap((order) => (order.transactions || []).map((transaction) => {
           const methodNames = {
             COD: 'Cash on Delivery',
-            CHAPA: 'Chapa Card',
+            CHAPA: 'Chapa',
             CBE_BIRR: 'CBE Birr',
             TELEBIRR: 'Telebirr',
           }
@@ -372,7 +372,7 @@ function Payments() {
                 </div>
                 <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-100">
                   <div
-                    className={`h-full rounded-full ${method === 'Telebirr' || method === 'CBE Birr' ? 'bg-[#0B4B8C]' : method === 'Chapa Card' ? 'bg-[#1E8E3E]' : 'bg-[#F04E00]'}`}
+                    className={`h-full rounded-full ${method === 'Telebirr' || method === 'CBE Birr' ? 'bg-[#0B4B8C]' : method === 'Chapa' ? 'bg-[#1E8E3E]' : 'bg-[#F04E00]'}`}
                     style={{ width: `${share}%` }}
                   />
                 </div>

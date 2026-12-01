@@ -34,7 +34,7 @@ function Checkout() {
     .map((slot) => typeof slot === 'string' ? slot : slot.name)
     .filter(Boolean)
   const paymentMethods = [
-    storeSettings?.paymentGateways?.chapa === true && 'Chapa Card',
+    storeSettings?.paymentGateways?.chapa === true && 'Chapa (Telebirr, CBE Birr & Cards)',
     storeSettings?.paymentGateways?.cashOnDelivery === true && 'Cash on Delivery',
   ].filter(Boolean)
   const activePaymentMethod = paymentMethods.includes(paymentMethod)
@@ -120,7 +120,15 @@ function Checkout() {
       setPlacedOrder(order)
       setPaymentError('')
       setErrorMessage('')
-      toast.success(`Order ${order.code || order.id} created. Continue to Chapa to pay.`)
+      try {
+        const { data: payment } = await paymentsApi.initializeChapa(order.id)
+        if (!payment.checkoutUrl) throw new Error('Chapa did not provide a checkout URL.')
+        window.location.assign(payment.checkoutUrl)
+      } catch (error) {
+        const message = getApiErrorMessage(error, 'Could not initialize Chapa payment.')
+        setPaymentError(message)
+        toast.error(message)
+      }
     } catch (error) {
       const message = getApiErrorMessage(error, 'We could not place your order. Please try again.')
       setErrorMessage(message)

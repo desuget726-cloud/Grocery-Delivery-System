@@ -34,6 +34,7 @@ import ForgotPassword from './pages/auth/ForgotPassword.jsx'
 import RegisterPage from './pages/auth/Register.jsx'
 import Cart from './pages/customer/Cart.jsx'
 import Checkout from './pages/customer/Checkout.jsx'
+import ChapaPaymentCallback from './pages/customer/ChapaPaymentCallback.jsx'
 import AboutUs from './pages/customer/AboutUs.jsx'
 import Categories from './pages/customer/Categories.jsx'
 import ContactUs from './pages/customer/ContactUs.jsx'
@@ -68,6 +69,7 @@ function App() {
               <CartProvider>
                 <DeliveryProvider>
             <Routes>
+              <Route path="/payment/chapa/callback" element={<ChapaPaymentCallback />} />
               <Route path="login" element={<LoginPage />} />
               <Route path="/forgot-password" element={<ForgotPassword />} />
               <Route path="register" element={<RegisterPage />} />

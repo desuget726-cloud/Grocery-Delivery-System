@@ -4,14 +4,17 @@ Node.js, Express, PostgreSQL, and Prisma API for the Grocery Delivery System.
 
 ## Setup
 
-1. Install Node.js 18+ and PostgreSQL.
+1. Install Node.js 20+ and PostgreSQL.
 2. From this directory, install dependencies with `npm install`.
-3. Copy `.env.example` to `.env` and set `DATABASE_URL` and a private `JWT_SECRET`.
-4. Create the database named in `DATABASE_URL`.
-5. Run `npx prisma migrate dev --name init` to create the schema. `npx prisma db seed` is intentionally a no-op: no sample or demo records are inserted.
+3. Generate the Prisma client with `npm run db:generate`. This explicit step is required when npm skips dependency install scripts.
+4. Copy `.env.example` to `.env` and set `DATABASE_URL` and a private `JWT_SECRET`.
+   Set `SMTP_USER` to your Gmail address and `SMTP_PASS` to a 16-character Gmail App Password
+   to send password-reset verification codes. The default SMTP server is Gmail on port 465.
+5. Create the database named in `DATABASE_URL`.
+6. Run `npx prisma migrate dev --name init` to create the schema. `npx prisma db seed` is intentionally a no-op: no sample or demo records are inserted.
    Populate the database with verified store data, store settings, and authorized user accounts before operating the application.
    For an already initialized database, run the required Prisma migrations after pulling schema changes.
-6. Start the API with `npm run dev` or `npm start`.
+7. Start the API with `npm run dev` or `npm start`.
 
 The health endpoint is `GET /api/health`; it verifies database connectivity.
 No demo accounts or fixture data are provided.
@@ -32,7 +35,16 @@ Order creation accepts `items` containing `{ productId, qty }` (or `id`, `quanti
 `deliveryZone`, `deliveryStreet`, `customerPhone`, and `timeSlot`. Product prices and stock are always
 read and checked by the server. Stock changes and order/payment records are committed atomically.
 
-Set `CHAPA_SECRET_KEY` to enable Chapa. Optional `CHAPA_CALLBACK_URL` and `CHAPA_RETURN_URL` are passed
-to Chapa during initialization. Password-reset OTPs are returned only in non-production environments
-as `developmentOtp`; production deployments must connect a trusted email/SMS delivery provider before
-enabling password resets for customers.
+Set `CHAPA_SECRET_KEY` to a Chapa Test Mode (`CHASECK_TEST-...`) or Live Mode (`CHASECK-...`) key.
+`BACKEND_URL` and `FRONTEND_URL` configure Chapa's webhook and payment-return URLs;
+`CHAPA_WEBHOOK_SECRET` is optional and should match the webhook secret hash configured in Chapa.
+After schema changes, apply migrations with `npx prisma migrate deploy` in production.
+Password resets use emailed, database-backed six-digit codes that expire after ten minutes; for a
+local database that has not yet been synchronized with the current schema, run `npx prisma db push`.
+
+To test a payment, configure a Chapa Test Mode secret key in the backend `.env`, start the API and
+frontend, enable Chapa in store payment settings, and place a Chapa order. Checkout redirects to
+Chapa's hosted test checkout; complete or cancel the test transaction and return to
+`/payment/chapa/callback`. The callback and `/api/payments/chapa/webhook` both verify with Chapa's
+Verify API before changing an order to `PAID`. Never mark an order paid based on the browser return
+or webhook payload alone.

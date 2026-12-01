@@ -119,6 +119,10 @@ function isInPeriod(dateValue, period) {
     const now = new Date()
     return day >= Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1) && day <= today
   }
+  if (period === 'This Year') {
+    const now = new Date()
+    return day >= Date.UTC(now.getUTCFullYear(), 0, 1) && day <= today
+  }
   return day >= today - 6 * oneDay && day <= today
 }
 
@@ -139,7 +143,12 @@ function SelectPill({ ariaLabel, value, options, green = false, onChange }) {
     if (itemsPerPage) return `${t('dashboard.itemsPerPage')}: ${itemsPerPage[1]}`
     if (option === 'ALL') return t('dashboard.showAll')
     if (statusNames[option]) return statusNames[option]
-    const periodKeys = { 'This Week': 'thisWeek', 'Last Week': 'lastWeek', 'This Month': 'thisMonth' }
+    const periodKeys = {
+      'This Week': 'thisWeek',
+      'Last Week': 'lastWeek',
+      'This Month': 'thisMonth',
+      'This Year': 'thisYear',
+    }
     if (periodKeys[option]) return t(`dashboard.${periodKeys[option]}`)
     return t(`dashboard.${option.toLowerCase().replaceAll(' ', '')}`)
   }
@@ -213,14 +222,27 @@ function SparklineCard({ item }) {
   )
 }
 
-function SalesReport({ stats }) {
+function SalesReport({ stats, period, onPeriodChange, isLoading }) {
   const { t } = useLanguage()
   const [hoveredDay, setHoveredDay] = useState(null)
-  const days = stats.length ? stats : Array.from({ length: 7 }, (_, index) => ({
-    date: `day-${index}`,
-    revenue: 0,
-    orders: 0,
-  }))
+  const now = new Date()
+  const fallbackLength = period === 'This Year'
+    ? now.getUTCMonth() + 1
+    : period === 'This Month'
+      ? now.getUTCDate()
+      : 7
+  const days = stats.length ? stats : Array.from({ length: fallbackLength }, (_, index) => {
+    const date = period === 'This Year'
+      ? new Date(Date.UTC(now.getUTCFullYear(), index, 1))
+      : period === 'This Month'
+        ? new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), index + 1))
+        : new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 6 + index))
+    return {
+      date: date.toISOString().slice(0, 10),
+      revenue: 0,
+      orders: 0,
+    }
+  })
   const revenueAxis = getAxis(Math.max(...days.map((day) => Number(day.revenue) || 0)))
   const ordersAxis = getAxis(Math.max(...days.map((day) => Number(day.orders) || 0)))
   const pointsFor = (key, max) => days.map((day, index) => ({
@@ -237,6 +259,28 @@ function SalesReport({ stats }) {
   const tooltipX = Math.min(chart.right - 146, Math.max(chart.left, activePoint.x - 70))
   const tooltipY = Math.max(5, Math.min(chart.bottom - 50, Math.min(activePoint.y, orderPoints[activeIndex].y) - 53))
   const totalRevenue = days.reduce((sum, day) => sum + (Number(day.revenue) || 0), 0)
+  const titleKeys = {
+    'This Week': 'salesReportThisWeek',
+    'This Month': 'salesReportThisMonth',
+    'This Year': 'salesReportThisYear',
+  }
+  const formatDayLabel = (date) => {
+    const parsedDate = new Date(`${date}T00:00:00Z`)
+    if (period === 'This Year') {
+      return parsedDate.toLocaleDateString(undefined, { month: 'short', timeZone: 'UTC' })
+    }
+    if (period === 'This Month') return String(parsedDate.getUTCDate())
+    return parsedDate.toLocaleDateString(undefined, { weekday: 'short', timeZone: 'UTC' })
+  }
+  const formatTooltipDate = (date) => {
+    const parsedDate = new Date(`${date}T00:00:00Z`)
+    return parsedDate.toLocaleDateString(
+      undefined,
+      period === 'This Year'
+        ? { month: 'short', year: 'numeric', timeZone: 'UTC' }
+        : { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' },
+    )
+  }
 
   const updateHoveredDay = (event) => {
     const bounds = event.currentTarget.ownerSVGElement.getBoundingClientRect()
@@ -249,7 +293,7 @@ function SalesReport({ stats }) {
     <article className="h-full rounded-2xl border border-gray-100 bg-white p-4 shadow-sm sm:p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-base font-bold text-[#0E532B]">{t('salesReportThisWeek')}</h2>
+          <h2 className="text-base font-bold text-[#0E532B]">{t(titleKeys[period])}</h2>
           <div className="mt-2 flex items-center gap-4 text-[11px] text-gray-500">
             <span className="inline-flex items-center gap-1.5">
               <span className="h-2 w-2 rounded-full bg-[#1E8E3E]" />
@@ -262,21 +306,32 @@ function SalesReport({ stats }) {
           </div>
         </div>
         <div className="flex items-center gap-2">
-          <span className="text-right text-xs font-bold text-[#0E532B]">{formatCurrency(totalRevenue)}</span>
+          <span className="text-right text-xs font-bold text-[#0E532B]">
+            {isLoading ? '—' : formatCurrency(totalRevenue)}
+          </span>
           <SelectPill
             ariaLabel="dashboard.salesReportPeriod"
-            value="This Week"
-            options={['This Week']}
+            value={period}
+            options={['This Week', 'This Month', 'This Year']}
+            onChange={(nextPeriod) => {
+              setHoveredDay(null)
+              onPeriodChange(nextPeriod)
+            }}
           />
         </div>
       </div>
-      <div className="mt-3 h-56 w-full overflow-hidden">
+      <div className="relative mt-3 h-56 w-full overflow-hidden">
+        {isLoading && (
+          <p role="status" className="absolute inset-0 z-10 grid place-items-center bg-white/70 text-sm font-semibold text-slate-500">
+            {t('dashboard.loadingSalesReport')}
+          </p>
+        )}
         <svg
           viewBox="0 0 560 220"
           preserveAspectRatio="none"
           role="img"
-          aria-label={t('dashboard.weeklySalesChartDescription')}
-          className="h-full w-full"
+          aria-label={t('dashboard.salesChartDescription')}
+          className={`h-full w-full ${isLoading ? 'opacity-40' : ''}`}
         >
           <defs>
             <linearGradient id="sales-green-area" x1="0" x2="0" y1="0" y2="1">
@@ -314,17 +369,17 @@ function SalesReport({ stats }) {
             <g key={day.date}>
               <circle cx={revenuePoints[index].x} cy={revenuePoints[index].y} r="3.5" fill="white" stroke="#1E8E3E" strokeWidth="2" />
               <circle cx={orderPoints[index].x} cy={orderPoints[index].y} r="3.5" fill="white" stroke="#0B4B8C" strokeWidth="2" />
-              <text
-                x={revenuePoints[index].x}
-                y={chart.bottom + 24}
-                textAnchor="middle"
-                className="fill-gray-500"
-                fontSize="10"
-              >
-                {day.date.startsWith('day-')
-                  ? ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][index]
-                  : new Date(`${day.date}T00:00:00Z`).toLocaleDateString(undefined, { weekday: 'short', timeZone: 'UTC' })}
-              </text>
+              {(period !== 'This Month' || index % Math.ceil(days.length / 7) === 0 || index === days.length - 1) && (
+                <text
+                  x={revenuePoints[index].x}
+                  y={chart.bottom + 24}
+                  textAnchor="middle"
+                  className="fill-gray-500"
+                  fontSize="10"
+                >
+                  {formatDayLabel(day.date)}
+                </text>
+              )}
             </g>
           ))}
           <rect
@@ -352,7 +407,7 @@ function SalesReport({ stats }) {
               <g transform={`translate(${tooltipX} ${tooltipY})`}>
                 <rect width="146" height="48" rx="9" fill="#072916" />
                 <text x="10" y="16" fill="white" fontSize="10" fontWeight="600">
-                  {new Date(`${activeDay.date}T00:00:00Z`).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' })}
+                  {formatTooltipDate(activeDay.date)}
                 </text>
                 <text x="10" y="33" fill="#B9DDBF" fontSize="10">
                   {formatCurrency(activeDay.revenue)} · {Number(activeDay.orders) || 0} {t('orders').toLowerCase()}
@@ -687,6 +742,9 @@ function Dashboard() {
   const toast = useToast()
   const [data, setData] = useState(null)
   const [report, setReport] = useState(null)
+  const [salesPeriod, setSalesPeriod] = useState('This Week')
+  const [salesStats, setSalesStats] = useState([])
+  const [isSalesReportLoading, setIsSalesReportLoading] = useState(false)
 
   useEffect(() => {
     let active = true
@@ -696,11 +754,45 @@ function Dashboard() {
         setData(dashboardResponse.data)
         setReport(revenueResponse.data)
       })
-      .catch((error) => toast.error(getApiErrorMessage(error, 'Could not load dashboard data.')))
+      .catch((error) => {
+        if (active) {
+          toast.error(getApiErrorMessage(error, 'Could not load dashboard data.'))
+        }
+      })
     return () => {
       active = false
     }
   }, [toast])
+
+  const handleSalesPeriodChange = (nextPeriod) => {
+    setSalesPeriod(nextPeriod)
+    if (nextPeriod === 'This Week') {
+      setIsSalesReportLoading(false)
+      return
+    }
+    setSalesStats([])
+    setIsSalesReportLoading(true)
+  }
+
+  useEffect(() => {
+    if (salesPeriod === 'This Week') return undefined
+
+    let active = true
+    const period = salesPeriod === 'This Month' ? 'month' : 'year'
+    adminApi.weeklyRevenue(period)
+      .then(({ data: salesReport }) => {
+        if (active) setSalesStats(salesReport.stats || [])
+      })
+      .catch((error) => {
+        if (active) toast.error(getApiErrorMessage(error, 'Could not load the sales report.'))
+      })
+      .finally(() => {
+        if (active) setIsSalesReportLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [salesPeriod, toast])
 
   const kpis = data?.kpis
   const stats = report?.stats || []
@@ -762,7 +854,12 @@ function Dashboard() {
         className="mb-5 grid grid-cols-1 items-stretch gap-5 lg:grid-cols-12"
       >
         <div className="lg:col-span-5 xl:col-span-6">
-          <SalesReport stats={stats} />
+          <SalesReport
+            stats={salesPeriod === 'This Week' ? stats : salesStats}
+            period={salesPeriod}
+            onPeriodChange={handleSalesPeriodChange}
+            isLoading={isSalesReportLoading}
+          />
         </div>
         <div className="lg:col-span-4 xl:col-span-3">
           <TopSellingProducts products={data?.topSellingProducts || []} />

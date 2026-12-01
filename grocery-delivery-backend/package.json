@@ -4,7 +4,11 @@
   "private": true,
   "description": "Backend API for the Grocery Delivery System",
   "main": "server.js",
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
+    "db:generate": "prisma generate",
     "dev": "nodemon server.js",
     "start": "node server.js"
   },
@@ -14,8 +18,11 @@
     "cors": "^2.8.5",
     "dotenv": "^16.6.1",
     "express": "^4.21.2",
+    "google-auth-library": "^11.3.4",
     "jsonwebtoken": "^9.0.2",
-    "morgan": "^1.10.0"
+    "morgan": "^1.10.0",
+    "nodemailer": "^10.6.2",
+    "swagger-ui-express": "^5.0.1"
   },
   "devDependencies": {
     "nodemon": "^3.1.10",

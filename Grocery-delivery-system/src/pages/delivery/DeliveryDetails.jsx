@@ -44,6 +44,9 @@ function DeliveryDetails() {
     completedHistory.find((item) => item.id === orderId)
   const isCompleted = order?.status === 'Delivered'
   const isCod = order?.paymentMethod === 'COD'
+  const isChapaPaid = order?.paymentMethod === 'CHAPA' && order?.paymentStatus === 'PAID'
+  const isOnlinePaid = order?.paymentStatus === 'PAID' && !isCod
+  const allItemsVerified = Boolean(order?.items?.length && order.items.every((item) => item.checked))
   const currentStep = Math.max(progressSteps.indexOf(order?.status), 0)
   const mapsUrl = order
     ? `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(order.address)}`
@@ -232,13 +235,25 @@ function DeliveryDetails() {
             </p>
           </div>
         </section>
-      ) : (
+      ) : isChapaPaid ? (
+        <section className="flex items-center gap-3 rounded-2xl bg-[#1E8E3E]/10 p-5 text-[#1E8E3E]">
+          <CircleDollarSign aria-hidden="true" size={28} />
+          <div>
+            <p className="font-extrabold">Paid Online via Chapa — Do not collect cash</p>
+          </div>
+        </section>
+      ) : isOnlinePaid ? (
         <section className="flex items-center gap-3 rounded-2xl bg-[#1E8E3E]/10 p-5 text-[#1E8E3E]">
           <CircleDollarSign aria-hidden="true" size={28} />
           <div>
             <p className="text-xs font-bold uppercase tracking-wide">{t('paymentComplete')}</p>
             <p className="mt-1 font-extrabold">{t('alreadyPaidViaTelebirr')}</p>
           </div>
+        </section>
+      ) : (
+        <section className="flex items-center gap-3 rounded-2xl bg-amber-50 p-5 text-amber-800">
+          <CircleDollarSign aria-hidden="true" size={28} />
+          <p className="font-bold">Online payment is not confirmed. Do not collect cash.</p>
         </section>
       )}
 
@@ -248,6 +263,9 @@ function DeliveryDetails() {
             <h2 className="font-extrabold text-slate-900">{t('groceryItemsVerification')}</h2>
             <p className="mt-1 text-sm text-slate-500">
               {order.items.filter((item) => item.checked).length} of {order.items.length} items verified
+            </p>
+            <p className="mt-1 text-xs text-slate-500">
+              Verify every item before starting delivery or completing this order.
             </p>
           </div>
           <PackageCheck aria-hidden="true" size={22} className="text-[#1E8E3E]" />
@@ -316,13 +334,21 @@ function DeliveryDetails() {
             </button>
           )}
           {order.status === 'Picked Up' && (
-            <button
-              type="button"
-              onClick={() => runOrderAction(() => advanceOrderStatus(order.id, 'Out for Delivery'), 'Delivery started.')}
-              className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#1E8E3E] px-4 py-3 font-bold text-white hover:bg-[#0E532B] disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <Navigation aria-hidden="true" size={19} /> Start Delivery
-            </button>
+            <>
+              <button
+                type="button"
+                disabled={!allItemsVerified}
+                onClick={() => runOrderAction(() => advanceOrderStatus(order.id, 'Out for Delivery'), 'Delivery started.')}
+                className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#1E8E3E] px-4 py-3 font-bold text-white hover:bg-[#0E532B] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Navigation aria-hidden="true" size={19} /> Start Delivery
+              </button>
+              {!allItemsVerified && (
+                <p className="text-center text-xs font-semibold text-amber-700">
+                  Verify every item above to enable starting delivery.
+                </p>
+              )}
+            </>
           )}
           {order.status === 'Out for Delivery' && (
             <section className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm">

@@ -100,6 +100,15 @@ exports.createOrder = async (req, res) => {
   const customerPhone = requiredString(req.body.customerPhone || address.phone || req.user.phone, 'customerPhone')
   const timeSlot = requiredString(req.body.timeSlot || req.body.deliverySlot, 'timeSlot')
   const method = paymentMethod(req.body.paymentMethod)
+  if (method === 'CHAPA') {
+    const chapaKey = process.env.CHAPA_SECRET_KEY?.trim()
+    if (!chapaKey) {
+      throw httpError(400, 'Chapa payments are not configured. Admin: set CHAPA_SECRET_KEY in the backend .env file.')
+    }
+    if (!/^CHASECK(?:_TEST)?-/.test(chapaKey)) {
+      throw httpError(400, 'CHAPA_SECRET_KEY must be a Chapa Test Mode (CHASECK_TEST-...) or Live Mode (CHASECK-...) secret key.')
+    }
+  }
 
   const order = await prisma.$transaction(async (tx) => {
     const settings = await tx.storeSetting.findFirst()
@@ -143,6 +152,7 @@ exports.createOrder = async (req, res) => {
     const discount = couponResult.discount
     const total = Math.max(0, subtotal - discount + deliveryFee)
     const code = orderCode()
+    const txRef = method === 'CHAPA' ? `GDS-${code}-${Date.now()}` : null
     const created = await tx.order.create({
       data: {
         orderCode: code,
@@ -173,6 +183,7 @@ exports.createOrder = async (req, res) => {
         method,
         amount: total.toFixed(2),
         status: method === 'COD' ? 'PENDING_COD' : 'PENDING',
+        txRef,
       },
     })
     await tx.notification.create({
@@ -220,7 +231,8 @@ exports.cancelOrder = async (req, res) => {
     if (existing.paymentStatus === 'PAID') {
       throw httpError(409, 'Paid orders require payment refund processing before cancellation')
     }
-    if (existing.transactions.some((transaction) => transaction.method === 'CHAPA' && transaction.txRef)) {
+    if (existing.transactions.some((transaction) =>
+      transaction.method === 'CHAPA' && transaction.txRef && transaction.status === 'PENDING')) {
       throw httpError(409, 'A Chapa payment is in progress; verify or resolve it before canceling')
     }
     const updated = await tx.order.updateMany({
@@ -556,54 +568,93 @@ exports.declineDelivery = async (req, res) => {
 }
 
 exports.completeDelivery = async (req, res) => {
-  const otp = requiredString(req.body.deliveryOtp || req.body.otp, 'deliveryOtp')
+  const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+    ? req.body
+    : {}
+  const submittedOtp = body.deliveryOtp ?? body.otp
+  const otp = typeof submittedOtp === 'string'
+    ? submittedOtp.trim()
+    : Number.isInteger(submittedOtp)
+      ? String(submittedOtp)
+      : ''
   if (!/^\d{4}$/.test(otp)) throw httpError(400, 'deliveryOtp must be a four-digit code')
-  const order = await prisma.$transaction(async (tx) => {
-    const existing = await tx.order.findFirst({
-      where: { id: req.params.id, riderId: req.user.id },
-      include: { items: true },
-    })
-    if (!existing) throw httpError(404, 'Assigned order not found')
-    if (existing.orderStatus !== 'OUT_FOR_DELIVERY') throw httpError(409, 'Order must be out for delivery before completion')
-    if (existing.deliveryOtp !== otp) throw httpError(400, 'Delivery OTP is incorrect')
-    if (existing.paymentMethod === 'COD' && req.body.cashCollected !== true) {
-      throw httpError(400, 'Confirm that the COD cash was collected')
-    }
-    const changed = await tx.order.updateMany({
-      where: { id: existing.id, riderId: req.user.id, orderStatus: 'OUT_FOR_DELIVERY', deliveryOtp: otp },
-      data: {
-        orderStatus: 'DELIVERED',
-        paymentStatus: existing.paymentMethod === 'COD' ? 'PAID' : existing.paymentStatus,
-        deliveryNote: typeof req.body.note === 'string' ? req.body.note.trim() : existing.deliveryNote,
-      },
-    })
-    if (changed.count !== 1) throw httpError(409, 'Order status changed; refresh and try again')
-    if (existing.paymentMethod === 'COD') {
-      await tx.user.update({ where: { id: req.user.id }, data: { codCashHeld: { increment: existing.total } } })
-      await tx.transaction.updateMany({
-        where: { orderId: existing.id, status: 'PENDING_COD' },
-        data: { status: 'PAID' },
+  try {
+    const order = await prisma.$transaction(async (tx) => {
+      const existing = await tx.order.findFirst({
+        where: { id: req.params.id, riderId: req.user.id },
+        include: { items: true },
       })
-    }
-    await tx.notification.create({
-      data: {
-        title: 'Order delivered',
-        message: `${existing.orderCode} was delivered successfully.`,
-        category: 'ORDER',
-        actionPath: '/admin/orders',
-      },
+      if (!existing) throw httpError(404, 'Assigned order not found')
+      if (existing.orderStatus !== 'OUT_FOR_DELIVERY') throw httpError(409, 'Order must be out for delivery before completion')
+      if (typeof existing.deliveryOtp !== 'string' || !/^\d{4}$/.test(existing.deliveryOtp)) {
+        throw httpError(400, 'This order does not have a valid delivery OTP')
+      }
+      if (existing.deliveryOtp !== otp) throw httpError(400, 'Delivery OTP is incorrect')
+      const verifiedItemIds = body.verifiedItemIds
+      if (
+        existing.items.length === 0
+        || !Array.isArray(verifiedItemIds)
+        || verifiedItemIds.length !== existing.items.length
+        || verifiedItemIds.some((id) => typeof id !== 'string')
+        || existing.items.some((item) => !verifiedItemIds.includes(item.id))
+      ) {
+        throw httpError(400, 'Verify every grocery item before completing delivery')
+      }
+      if (existing.paymentMethod === 'COD' && body.cashCollected !== true) {
+        throw httpError(400, 'Confirm that the COD cash was collected')
+      }
+      const changed = await tx.order.updateMany({
+        where: { id: existing.id, riderId: req.user.id, orderStatus: 'OUT_FOR_DELIVERY', deliveryOtp: otp },
+        data: {
+          orderStatus: 'DELIVERED',
+          deliveredAt: new Date(),
+          paymentStatus: existing.paymentMethod === 'COD' ? 'PAID' : existing.paymentStatus,
+          deliveryNote: typeof body.note === 'string' ? body.note.trim() : existing.deliveryNote,
+        },
+      })
+      if (changed.count !== 1) throw httpError(409, 'Order status changed; refresh and try again')
+      if (existing.paymentMethod === 'COD') {
+        await tx.user.update({ where: { id: req.user.id }, data: { codCashHeld: { increment: existing.total } } })
+        const settledTransactions = await tx.transaction.updateMany({
+          where: { orderId: existing.id, status: 'PENDING_COD' },
+          data: { status: 'PAID' },
+        })
+        if (settledTransactions.count !== 1) {
+          throw httpError(409, 'COD payment record is missing or already settled')
+        }
+      }
+      await tx.notification.create({
+        data: {
+          title: 'Order delivered',
+          message: `${existing.orderCode} was delivered successfully.`,
+          category: 'ORDER',
+          actionPath: '/admin/orders',
+        },
+      })
+      const deliveredOrder = await tx.order.findUnique({
+        where: { id: existing.id },
+        include: { items: true },
+      })
+      if (!deliveredOrder) throw httpError(500, 'Delivered order could not be loaded')
+      await logAudit({
+        req,
+        user: req.user,
+        action: 'COMPLETE_DELIVERY',
+        entity: 'Order',
+        entityId: deliveredOrder.id,
+        details: `Completed order ${deliveredOrder.orderCode}.`,
+        client: tx,
+        throwOnError: true,
+      })
+      return deliveredOrder
     })
-    return tx.order.findUnique({ where: { id: existing.id }, include: { items: true } })
-  })
-  await logAudit({
-    req,
-    user: req.user,
-    action: 'COMPLETE_DELIVERY',
-    entity: 'Order',
-    entityId: order.id,
-    details: `Completed order ${order.orderCode}.`,
-  })
-  return res.json({ order })
+    return res.status(200).json({ order })
+  } catch (error) {
+    if (!Number.isInteger(error?.status) || error.status >= 500) {
+      console.error(`Failed to complete delivery for order ${req.params.id}:`, error)
+    }
+    throw error
+  }
 }
 
 exports.reportDeliveryIssue = async (req, res) => {

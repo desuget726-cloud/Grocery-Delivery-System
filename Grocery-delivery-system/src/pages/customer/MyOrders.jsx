@@ -24,7 +24,7 @@ import logo from '../../assets/logo.png'
 import OrderStatus from '../../components/OrderStatus.jsx'
 import { useCart } from '../../context/CartContext.jsx'
 import { useToast } from '../../context/ToastContext.jsx'
-import { getApiErrorMessage, orders as ordersApi } from '../../services/api.js'
+import { getApiErrorMessage, orders as ordersApi, payments as paymentsApi } from '../../services/api.js'
 
 const orderFilters = ['All Orders', 'Active', 'Delivered', 'Canceled']
 
@@ -68,6 +68,19 @@ function paymentLabel(paymentMethod = '') {
   if (normalized.includes('cbe')) return 'CBE Birr'
   if (normalized.includes('telebirr')) return 'Telebirr'
   return method || 'Payment pending'
+}
+
+function isChapaPayment(paymentMethod = '') {
+  const method = String(paymentMethod).trim().toLowerCase()
+  return method === 'chapa' || method.includes('chapa')
+}
+
+function paymentStatusBadge(paymentStatus) {
+  const status = String(paymentStatus || '').trim().toUpperCase()
+  if (status === 'PAID') return { label: 'Paid', classes: 'bg-emerald-100 text-emerald-800' }
+  if (status === 'PENDING') return { label: 'Payment Pending', classes: 'bg-amber-100 text-amber-800' }
+  if (status === 'FAILED') return { label: 'Payment Failed', classes: 'bg-rose-100 text-rose-800' }
+  return null
 }
 
 function formatETB(amount) {
@@ -433,17 +446,67 @@ function MyOrders() {
   const [receiptOrder, setReceiptOrder] = useState(null)
   const [orderToCancel, setOrderToCancel] = useState(null)
   const [expandedOrders, setExpandedOrders] = useState(() => new Set())
+  const [payingOrderId, setPayingOrderId] = useState(null)
 
   useEffect(() => {
     let active = true
-    ordersApi.getMyOrders()
-      .then((items) => {
-        if (active) setOrders(items)
-      })
-      .catch((error) => toast.error(getApiErrorMessage(error, 'Could not load your orders.')))
-      .finally(() => {
+    const loadOrders = async () => {
+      try {
+        const items = await ordersApi.getMyOrders()
+        if (!active) return
+        setOrders(items)
+        setIsLoading(false)
+
+        const pendingChapaPayments = items.flatMap((order) => {
+          const isChapa = order.paymentMethod === 'CHAPA'
+            || String(order.paymentMethod || '').toLowerCase().includes('chapa')
+          if (!isChapa || order.paymentStatus !== 'PENDING') return []
+          const transaction = (order.transactions || [])
+            .filter((item) => item.method === 'CHAPA' && item.status === 'PENDING' && item.txRef)
+            .sort((left, right) => new Date(right.createdAt) - new Date(left.createdAt))[0]
+          const txRef = order.txRef || transaction?.txRef
+          return txRef ? [{ orderId: order.id, txRef }] : []
+        })
+        const checks = await Promise.allSettled(
+          pendingChapaPayments.map(async ({ orderId: pendingOrderId, txRef }) => {
+            const { data } = await paymentsApi.verifyChapa(txRef)
+            return { orderId: pendingOrderId, txRef, status: data.status }
+          }),
+        )
+        if (!active) return
+
+        const updates = checks
+          .filter((check) => check.status === 'fulfilled' && ['PAID', 'FAILED'].includes(check.value.status))
+          .map((check) => check.value)
+        if (updates.length) {
+          setOrders((currentOrders) => currentOrders.map((order) => {
+            const update = updates.find((item) => item.orderId === order.id)
+            if (!update) return order
+            return {
+              ...order,
+              paymentStatus: update.status,
+              transactions: (order.transactions || []).map((transactionItem) =>
+                transactionItem.txRef === update.txRef
+                  ? { ...transactionItem, status: update.status }
+                  : transactionItem,
+              ),
+            }
+          }))
+        }
+        if (updates.some((update) => update.status === 'PAID')) {
+          toast.success('A pending Chapa payment was verified.')
+        }
+        const failedCheck = checks.find((check) => check.status === 'rejected')
+        if (failedCheck) {
+          toast.error(getApiErrorMessage(failedCheck.reason, 'Could not verify a pending Chapa payment.'))
+        }
+      } catch (error) {
+        if (active) toast.error(getApiErrorMessage(error, 'Could not load your orders.'))
+      } finally {
         if (active) setIsLoading(false)
-      })
+      }
+    }
+    loadOrders()
     return () => {
       active = false
     }
@@ -546,6 +609,20 @@ function MyOrders() {
       setActionMessage(message)
       setActionError(true)
       toast.error(message)
+    }
+  }
+
+  const handlePayWithChapa = async (order) => {
+    setPayingOrderId(order.id)
+    try {
+      const { data } = await ordersApi.retryChapa(order.id)
+      if (!data.checkoutUrl) throw new Error('Chapa did not provide a checkout URL.')
+      window.location.assign(data.checkoutUrl)
+    } catch (error) {
+      const message = getApiErrorMessage(error, 'Could not initialize Chapa payment.')
+      toast.error(message)
+    } finally {
+      setPayingOrderId(null)
     }
   }
 
@@ -655,6 +732,12 @@ function MyOrders() {
             const status = normalizedStatus(order.status)
             const displayStatus = statusLabel(order.status)
             const canCancel = ['placed', 'pending'].includes(status)
+            const chapaPayment = isChapaPayment(order.paymentMethod)
+            const paymentStatus = String(order.paymentStatus || '').trim().toUpperCase()
+            const paymentBadge = chapaPayment ? paymentStatusBadge(paymentStatus) : null
+            const canPayWithChapa = chapaPayment
+              && paymentStatus !== 'PAID'
+              && status !== 'canceled'
             const isExpanded = expandedOrders.has(order.id) || orderId === order.id
             const { subtotal, discount, deliveryFee, total } = getOrderTotals(order)
             const itemCount = order.items.reduce(
@@ -687,6 +770,11 @@ function MyOrders() {
                       <span className="rounded-full border border-gray-200 bg-white px-2 py-0.5 font-semibold text-gray-600">
                         {paymentLabel(order.paymentMethod)}
                       </span>
+                      {paymentBadge && (
+                        <span className={`rounded-full px-2 py-0.5 font-bold ${paymentBadge.classes}`}>
+                          {paymentBadge.label}
+                        </span>
+                      )}
                     </span>
                   </span>
                   <span className="flex flex-wrap items-center gap-3">
@@ -765,7 +853,14 @@ function MyOrders() {
                         </p>
                         <p className="flex items-start gap-2.5 text-gray-600">
                           <CreditCard aria-hidden="true" size={16} className="mt-0.5 shrink-0 text-[#0B4B8C]" />
-                          <span><span className="font-semibold text-gray-800">Payment:</span> {order.paymentMethod || 'Not specified'}</span>
+                          <span className="flex flex-wrap items-center gap-2">
+                            <span><span className="font-semibold text-gray-800">Payment:</span> {order.paymentMethod || 'Not specified'}</span>
+                            {paymentBadge && (
+                              <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${paymentBadge.classes}`}>
+                                {paymentBadge.label}
+                              </span>
+                            )}
+                          </span>
                         </p>
                         {riderName && (
                           <p className="inline-flex items-center gap-2 rounded-full border border-blue-100 bg-white px-3 py-1.5 text-xs font-semibold text-[#0B4B8C]">
@@ -780,10 +875,12 @@ function MyOrders() {
                           <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-center">
                             <ShieldCheck aria-hidden="true" size={21} className="mx-auto text-[#1E8E3E]" />
                             <p className="mt-2 text-[10px] font-extrabold tracking-[0.16em] text-[#0E532B]">
-                              DELIVERY OTP PIN
+                              YOUR DELIVERY OTP
                             </p>
                             <p className="mt-1 font-mono text-2xl font-extrabold tracking-[0.25em] text-[#0E532B]">
-                              {String(order.deliveryOtp || order.otp || '1234').split('').join(' ')}
+                              {/^\d{4}$/.test(String(order.deliveryOtp || ''))
+                                ? String(order.deliveryOtp).split('').join(' ')
+                                : 'Unavailable'}
                             </p>
                             <p className="mt-1 text-xs leading-5 text-emerald-800">
                               Share this PIN with your rider on arrival.
@@ -799,6 +896,17 @@ function MyOrders() {
                             <RotateCcw aria-hidden="true" size={16} />
                             Reorder Items
                           </button>
+                          {canPayWithChapa && (
+                            <button
+                              type="button"
+                              disabled={payingOrderId === order.id}
+                              onClick={() => handlePayWithChapa(order)}
+                              className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl bg-[#0B4B8C] px-3.5 py-2.5 text-sm font-bold text-white transition hover:bg-[#083766] disabled:cursor-wait disabled:opacity-60"
+                            >
+                              <CreditCard aria-hidden="true" size={16} />
+                              {payingOrderId === order.id ? 'Connecting to Chapa…' : 'Pay Now with Chapa'}
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => setReceiptOrder(order)}

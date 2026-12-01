@@ -94,63 +94,112 @@ exports.validateCoupon = async (req, res) => {
   return res.json({ coupon, discount, freeDelivery: coupon.discountType === 'FREE_DELIVERY' })
 }
 
+function chapaSecret() {
+  const secret = process.env.CHAPA_SECRET_KEY?.trim()
+  if (!secret) {
+    throw httpError(400, 'Chapa payments are not configured. Admin: set CHAPA_SECRET_KEY in the backend .env file.')
+  }
+  if (!/^CHASECK(?:_TEST)?-/.test(secret)) {
+    throw httpError(400, 'CHAPA_SECRET_KEY must be a Chapa Test Mode (CHASECK_TEST-...) or Live Mode (CHASECK-...) secret key.')
+  }
+  return secret
+}
+
+function makeTxRef(orderCode) {
+  return `GDS-${orderCode}-${Date.now()}`
+}
+
+function chapaUrl(name, fallback) {
+  return (process.env[name]?.trim() || fallback).replace(/\/+$/, '')
+}
+
 async function chapaRequest(url, options) {
   let response
   try {
-    response = await fetch(url, options)
+    response = await fetch(url, { ...options, signal: AbortSignal.timeout(15000) })
   } catch (error) {
-    throw httpError(502, 'Unable to reach the Chapa payment service')
+    throw httpError(error.name === 'TimeoutError' ? 504 : 502, 'Unable to reach the Chapa payment service')
   }
-  const payload = await response.json().catch(() => null)
-  if (!response.ok || !payload || payload.status === 'failed') {
-    const error = httpError(502, 'Chapa payment request failed')
-    error.details = payload && payload.message
-    throw error
+  let payload
+  try {
+    payload = await response.json()
+  } catch {
+    throw httpError(502, 'Chapa returned an invalid payment response')
+  }
+  if (!response.ok || !payload || String(payload.status).toLowerCase() !== 'success') {
+    throw httpError(502, 'Chapa payment request failed')
   }
   return payload
 }
 
-exports.initializeChapa = async (req, res) => {
-  if (!process.env.CHAPA_SECRET_KEY) throw httpError(503, 'Chapa payments are not configured')
-  const orderId = requiredString(req.body.orderId, 'orderId')
-  const order = await prisma.order.findFirst({
-    where: { id: orderId, customerId: req.user.id, paymentMethod: 'CHAPA' },
-    include: { customer: true, transactions: true },
-  })
-  if (!order) throw httpError(404, 'Chapa order not found')
-  if (order.paymentStatus !== 'PENDING') throw httpError(409, 'This order is not awaiting payment')
-  const transaction = order.transactions.find((item) => item.status === 'PENDING')
-  if (!transaction) throw httpError(409, 'Pending payment transaction not found')
-  const txRef = transaction.txRef || `gds-${crypto.randomUUID()}`
-  await prisma.transaction.update({ where: { id: transaction.id }, data: { txRef } })
-  const paymentState = await prisma.transaction.findUnique({
-    where: { id: transaction.id },
-    include: { order: { select: { orderStatus: true, paymentStatus: true } } },
-  })
-  if (!paymentState || paymentState.status !== 'PENDING' || paymentState.order.orderStatus === 'CANCELED' ||
-      paymentState.order.paymentStatus !== 'PENDING') {
-    throw httpError(409, 'This order is no longer awaiting payment')
+async function initializeChapaTransaction(req, order, transaction) {
+  const secret = chapaSecret()
+  if (order.paymentStatus !== 'PENDING' || order.orderStatus === 'CANCELED' || transaction.status !== 'PENDING') {
+    throw httpError(409, 'This order is no longer awaiting Chapa payment')
   }
-
+  const txRef = transaction.txRef || makeTxRef(order.orderCode)
+  if (!transaction.txRef) {
+    const attached = await prisma.transaction.updateMany({
+      where: { id: transaction.id, txRef: null, status: 'PENDING' },
+      data: { txRef },
+    })
+    if (attached.count !== 1) throw httpError(409, 'Payment reference changed; retry the request')
+  }
   const [firstName, ...lastParts] = order.customer.fullName.trim().split(/\s+/)
+  const frontendUrl = new URL(chapaUrl('FRONTEND_URL', process.env.CLIENT_URL || 'http://localhost:5173'))
+  const backendUrl = new URL(chapaUrl('BACKEND_URL', 'http://localhost:5000'))
+  if (!['http:', 'https:'].includes(frontendUrl.protocol)) {
+    throw httpError(500, 'FRONTEND_URL must use HTTP or HTTPS')
+  }
+  if (!['http:', 'https:'].includes(backendUrl.protocol)) {
+    throw httpError(500, 'BACKEND_URL must use HTTP or HTTPS')
+  }
+  const returnUrl = new URL('/payment/chapa/callback', frontendUrl)
+  returnUrl.searchParams.set('tx_ref', txRef)
+  returnUrl.searchParams.set('orderId', order.id)
+  const initializePayload = {
+    amount: Number(order.total).toFixed(2),
+    currency: 'ETB',
+    email: order.customer.email,
+    first_name: firstName,
+    last_name: lastParts.join(' ') || firstName,
+    phone_number: order.customerPhone || order.customer.phone || '',
+    tx_ref: txRef,
+    callback_url: new URL('/api/payments/chapa/webhook', backendUrl).toString(),
+    return_url: returnUrl.toString(),
+    customization: { title: 'Grocery order', description: order.orderCode },
+  }
+  if (process.env.NODE_ENV === 'development') {
+    console.info('[Chapa] Initialize payload:', {
+      ...initializePayload,
+      email: initializePayload.email ? '[redacted]' : '',
+      first_name: '[redacted]',
+      last_name: '[redacted]',
+      phone_number: initializePayload.phone_number ? '[redacted]' : '',
+    })
+  }
   const initialized = await chapaRequest('https://api.chapa.co/v1/transaction/initialize', {
     method: 'POST',
     headers: {
-      Authorization: `Bearer ${process.env.CHAPA_SECRET_KEY}`,
+      Authorization: `Bearer ${secret}`,
       'Content-Type': 'application/json',
+      Accept: 'application/json',
     },
-    body: JSON.stringify({
-      amount: Number(order.total).toFixed(2),
-      currency: 'ETB',
-      email: order.customer.email,
-      first_name: firstName,
-      last_name: lastParts.join(' ') || firstName,
-      tx_ref: txRef,
-      callback_url: process.env.CHAPA_CALLBACK_URL,
-      return_url: process.env.CHAPA_RETURN_URL,
-      customization: { title: 'Grocery order', description: order.orderCode },
-    }),
+    body: JSON.stringify(initializePayload),
   })
+  const checkoutUrl = initialized.data?.checkout_url
+  let parsedCheckoutUrl
+  try {
+    parsedCheckoutUrl = new URL(checkoutUrl)
+  } catch {
+    throw httpError(502, 'Chapa did not return a valid checkout URL')
+  }
+  if (
+    parsedCheckoutUrl.protocol !== 'https:'
+    || (parsedCheckoutUrl.hostname !== 'chapa.co' && !parsedCheckoutUrl.hostname.endsWith('.chapa.co'))
+  ) {
+    throw httpError(502, 'Chapa returned an unexpected checkout URL')
+  }
   await logAudit({
     req,
     user: req.user,
@@ -159,52 +208,182 @@ exports.initializeChapa = async (req, res) => {
     entityId: transaction.id,
     details: `Initialized Chapa payment for order ${order.orderCode}.`,
   })
-  return res.json({ txRef, checkoutUrl: initialized.data && initialized.data.checkout_url, chapa: initialized })
+  return { txRef, checkoutUrl: parsedCheckoutUrl.toString(), order }
 }
 
-exports.verifyChapa = async (req, res) => {
-  if (!process.env.CHAPA_SECRET_KEY) throw httpError(503, 'Chapa payments are not configured')
-  const txRef = requiredString(req.body.txRef || req.params.txRef, 'txRef')
+exports.initializeChapa = async (req, res) => {
+  chapaSecret()
+  const orderId = requiredString(req.body.orderId, 'orderId')
+  const order = await prisma.order.findFirst({
+    where: { id: orderId, customerId: req.user.id, paymentMethod: 'CHAPA' },
+    include: { customer: true, transactions: true },
+  })
+  if (!order) throw httpError(404, 'Chapa order not found')
+  const transaction = order.transactions
+    .filter((item) => item.method === 'CHAPA' && item.status === 'PENDING')
+    .sort((left, right) => right.createdAt - left.createdAt)[0]
+  if (!transaction) throw httpError(409, 'Pending Chapa payment transaction not found')
+  return res.json(await initializeChapaTransaction(req, order, transaction))
+}
+
+exports.retryChapa = async (req, res) => {
+  chapaSecret()
+  const order = await prisma.order.findFirst({
+    where: { id: req.params.id, customerId: req.user.id, paymentMethod: 'CHAPA' },
+    include: { customer: true, transactions: true },
+  })
+  if (!order) throw httpError(404, 'Chapa order not found')
+  if (order.paymentStatus === 'PAID') throw httpError(409, 'This order has already been paid')
+  if (order.orderStatus === 'CANCELED') throw httpError(409, 'Canceled orders cannot be paid; place a new order')
+
+  const attempts = order.transactions
+    .filter((item) => item.method === 'CHAPA')
+    .sort((left, right) => right.createdAt - left.createdAt)
+  let transaction = attempts[0]
+  if (transaction?.status === 'PENDING') {
+    return res.json(await initializeChapaTransaction(req, order, transaction))
+  }
+  if (transaction && transaction.status !== 'FAILED') {
+    throw httpError(409, 'This order is not eligible for a Chapa payment retry')
+  }
+
+  const txRef = `${makeTxRef(order.orderCode)}-${crypto.randomBytes(3).toString('hex')}`
+  transaction = await prisma.$transaction(async (tx) => {
+    const changed = await tx.order.updateMany({
+      where: {
+        id: order.id,
+        orderStatus: { not: 'CANCELED' },
+        paymentStatus: { in: ['PENDING', 'FAILED'] },
+      },
+      data: { paymentStatus: 'PENDING' },
+    })
+    if (changed.count !== 1) throw httpError(409, 'This order is no longer eligible for a Chapa payment retry')
+    return tx.transaction.create({
+      data: {
+        txnCode: `TXN-${order.orderCode}-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+        orderId: order.id,
+        userId: req.user.id,
+        method: 'CHAPA',
+        amount: order.total,
+        status: 'PENDING',
+        txRef,
+      },
+    })
+  })
+  order.paymentStatus = 'PENDING'
+  return res.json(await initializeChapaTransaction(req, order, transaction))
+}
+
+async function verifyChapaTransaction(req, txRef) {
+  const secret = chapaSecret()
   const transaction = await prisma.transaction.findFirst({
     where: { txRef, method: 'CHAPA' },
     include: { order: true },
   })
-  if (!transaction || (req.user.role !== 'ADMIN' && transaction.userId !== req.user.id)) {
+  if (!transaction || (req.user && req.user.role !== 'ADMIN' && transaction.userId !== req.user.id)) {
     throw httpError(404, 'Payment transaction not found')
   }
-  if (transaction.status !== 'PENDING' || transaction.order.orderStatus === 'CANCELED') {
-    throw httpError(409, 'This payment is no longer pending')
+  if (transaction.status === 'PAID') {
+    return {
+      verified: true,
+      status: 'PAID',
+      order: await prisma.order.findUnique({ where: { id: transaction.orderId } }),
+      transaction,
+    }
   }
   const verified = await chapaRequest(
     `https://api.chapa.co/v1/transaction/verify/${encodeURIComponent(txRef)}`,
-    { headers: { Authorization: `Bearer ${process.env.CHAPA_SECRET_KEY}` } },
+    { headers: { Authorization: `Bearer ${secret}`, Accept: 'application/json' } },
   )
   const result = verified.data || {}
-  if (String(result.status).toLowerCase() !== 'success') throw httpError(400, 'Chapa has not confirmed this payment')
-  if (result.amount !== undefined &&
-      Math.round(Number(result.amount) * 100) !== Math.round(Number(transaction.amount) * 100)) {
-    throw httpError(409, 'Verified payment amount does not match the order')
+  const providerTxRef = result.tx_ref || result.txRef
+  if (providerTxRef && providerTxRef !== txRef) throw httpError(409, 'Chapa returned a different payment reference')
+  const providerStatus = String(result.status || '').toLowerCase()
+  if (providerStatus !== 'success') {
+    if (['failed', 'canceled', 'cancelled'].includes(providerStatus)) {
+      await prisma.$transaction(async (tx) => {
+        const failed = await tx.transaction.updateMany({
+          where: { id: transaction.id, status: { in: ['PENDING', 'FAILED'] } },
+          data: { status: 'FAILED' },
+        })
+        if (failed.count) {
+          await tx.order.updateMany({
+            where: { id: transaction.orderId, paymentStatus: 'PENDING' },
+            data: { paymentStatus: 'FAILED' },
+          })
+        }
+      })
+      return { verified: false, status: 'FAILED' }
+    }
+    return { verified: false, status: 'PENDING' }
   }
-  const updated = await prisma.$transaction(async (tx) => {
-    await tx.transaction.updateMany({
-      where: { id: transaction.id, status: 'PENDING' },
+  const paidAmount = Number(result.amount)
+  if (!Number.isFinite(paidAmount) || Math.round(paidAmount * 100) < Math.round(Number(transaction.order.total) * 100)) {
+    throw httpError(409, 'Verified payment amount is less than the order total')
+  }
+  if (result.currency && String(result.currency).toUpperCase() !== 'ETB') {
+    throw httpError(409, 'Verified payment currency does not match ETB')
+  }
+
+  const paid = await prisma.$transaction(async (tx) => {
+    const changed = await tx.transaction.updateMany({
+      where: { id: transaction.id, status: { in: ['PENDING', 'FAILED'] } },
       data: { status: 'PAID' },
     })
-    await tx.order.updateMany({
-      where: { id: transaction.orderId, paymentStatus: 'PENDING' },
-      data: { paymentStatus: 'PAID' },
-    })
-    return tx.order.findUnique({ where: { id: transaction.orderId }, include: { items: true } })
+    if (changed.count) {
+      await tx.order.updateMany({
+        where: { id: transaction.orderId, paymentStatus: { in: ['PENDING', 'FAILED'] } },
+        data: { paymentStatus: 'PAID' },
+      })
+      await logAudit({
+        req,
+        user: req.user,
+        action: 'PAYMENT_VERIFIED_CHAPA',
+        entity: 'Transaction',
+        entityId: transaction.id,
+        details: `Payment verified via Chapa for order ${transaction.order.orderCode}.`,
+        client: tx,
+        throwOnError: true,
+      })
+    }
+    return {
+      order: await tx.order.findUnique({ where: { id: transaction.orderId } }),
+      transaction: await tx.transaction.findUnique({ where: { id: transaction.id } }),
+    }
   })
-  await logAudit({
-    req,
-    user: req.user,
-    action: 'VERIFY_PAYMENT',
-    entity: 'Transaction',
-    entityId: transaction.id,
-    details: `Verified Chapa payment for order ${transaction.order.orderCode}.`,
-  })
-  return res.json({ verified: true, order: updated, transaction: await prisma.transaction.findUnique({ where: { id: transaction.id } }) })
+  return { verified: paid.transaction.status === 'PAID', status: paid.transaction.status, ...paid }
+}
+
+exports.verifyChapa = async (req, res) => {
+  const txRef = requiredString(req.body?.txRef || req.params.txRef, 'txRef')
+  return res.json(await verifyChapaTransaction(req, txRef))
+}
+
+function validWebhookSignature(req) {
+  const secret = process.env.CHAPA_WEBHOOK_SECRET?.trim()
+  if (!secret) return true
+
+  const supplied = [req.get('chapa-signature'), req.get('x-chapa-signature')]
+    .filter((signature) => typeof signature === 'string')
+    .map((signature) => signature.replace(/^sha256=/i, '').trim().toLowerCase())
+  const body = JSON.stringify(req.body || {})
+  const expected = [
+    crypto.createHmac('sha256', secret).update(body).digest('hex'),
+    crypto.createHmac('sha256', secret).update(secret).digest('hex'),
+  ]
+  return supplied.some((signature) => expected.some((candidate) => {
+    const received = Buffer.from(signature, 'hex')
+    const expectedHash = Buffer.from(candidate, 'hex')
+    return received.length === expectedHash.length && crypto.timingSafeEqual(received, expectedHash)
+  }))
+}
+
+exports.chapaWebhook = async (req, res) => {
+  if (!validWebhookSignature(req)) throw httpError(401, 'Invalid Chapa webhook signature')
+  const body = req.body && typeof req.body === 'object' ? req.body : {}
+  const txRef = requiredString(body.tx_ref || body.data?.tx_ref, 'tx_ref')
+  const result = await verifyChapaTransaction(req, txRef)
+  return res.status(200).json({ received: true, ...result })
 }
 
 exports.settleCod = async (req, res) => {

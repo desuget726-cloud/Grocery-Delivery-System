@@ -68,6 +68,65 @@ exports.dashboard = async (req, res) => {
 }
 
 exports.weeklyRevenue = async (req, res) => {
+  const period = String(req.query.period || 'week').toLowerCase()
+  if (!['week', 'month', 'year'].includes(period)) {
+    throw httpError(400, 'period must be week, month, or year')
+  }
+  if (period !== 'week') {
+    const now = new Date()
+    const today = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()))
+    const start = period === 'month'
+      ? new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1))
+      : new Date(Date.UTC(today.getUTCFullYear(), 0, 1))
+    const end = new Date(today)
+    end.setUTCDate(end.getUTCDate() + 1)
+    const range = { gte: start, lt: end }
+    const [transactions, orders] = await Promise.all([
+      prisma.transaction.findMany({
+        where: { status: 'PAID', createdAt: range },
+        select: { amount: true, createdAt: true },
+      }),
+      prisma.order.findMany({
+        where: { createdAt: range },
+        select: { createdAt: true, orderStatus: true },
+      }),
+    ])
+    const bucketCount = period === 'month' ? today.getUTCDate() : today.getUTCMonth() + 1
+    const values = new Map()
+    for (let offset = 0; offset < bucketCount; offset += 1) {
+      const date = period === 'month'
+        ? new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), offset + 1))
+        : new Date(Date.UTC(today.getUTCFullYear(), offset, 1))
+      const key = date.toISOString().slice(0, period === 'year' ? 7 : 10)
+      values.set(key, {
+        date: period === 'year' ? `${key}-01` : key,
+        revenue: 0,
+        orders: 0,
+        pendingOrders: 0,
+      })
+    }
+    const bucketKey = (date) => date.toISOString().slice(0, period === 'year' ? 7 : 10)
+    for (const transaction of transactions) {
+      const bucket = values.get(bucketKey(transaction.createdAt))
+      if (bucket) bucket.revenue += Number(transaction.amount)
+    }
+    for (const order of orders) {
+      const bucket = values.get(bucketKey(order.createdAt))
+      if (!bucket) continue
+      bucket.orders += 1
+      if (['PLACED', 'CONFIRMED', 'PACKED', 'OUT_FOR_DELIVERY'].includes(order.orderStatus)) {
+        bucket.pendingOrders += 1
+      }
+    }
+    return res.json({
+      stats: [...values.values()].map((bucket) => ({
+        ...bucket,
+        revenue: Number(bucket.revenue.toFixed(2)),
+      })),
+      previousPeriod: {},
+    })
+  }
+
   const today = new Date()
   today.setUTCHours(0, 0, 0, 0)
   const start = new Date(today)

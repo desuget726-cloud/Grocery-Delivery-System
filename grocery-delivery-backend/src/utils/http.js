@@ -10,7 +10,7 @@ function httpError(status, message) {
 
 function safeUser(user) {
   if (!user) return null
-  const { passwordHash, resetOtp, resetOtpExpires, ...publicUser } = user
+  const { passwordHash, ...publicUser } = user
   return publicUser
 }
 

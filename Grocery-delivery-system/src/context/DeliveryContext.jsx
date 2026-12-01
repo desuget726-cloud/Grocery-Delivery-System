@@ -41,9 +41,10 @@ function deliveryStatus(order) {
   return statuses[statusKey] || statuses[order.status] || order.status || ''
 }
 
-function toDeliveryOrder(order) {
+function toDeliveryOrder(order, previousOrder) {
   const status = deliveryStatus(order)
   const address = [order.deliveryZone, order.deliveryStreet].filter(Boolean).join(', ')
+  const previousChecks = new Map((previousOrder?.items || []).map((item) => [item.id, item.checked]))
   return {
     ...order,
     status,
@@ -51,13 +52,17 @@ function toDeliveryOrder(order) {
     customerName: order.customerName || order.customer?.fullName || '',
     customerPhone: order.customerPhone || order.customer?.phone || '',
     address,
-    paymentMethod: order.paymentMethod === 'Cash on Delivery' ? 'COD' : order.paymentMethod,
+    paymentMethod: order.paymentMethod === 'Cash on Delivery'
+      ? 'COD'
+      : ['Chapa Card', 'Chapa (Telebirr, CBE Birr & Cards)'].includes(order.paymentMethod)
+        ? 'CHAPA'
+        : order.paymentMethod,
     total: Number(order.total) || 0,
     deliveryFee: Number(order.deliveryFee) || 0,
     items: (order.items || []).map((item) => ({
       ...item,
       quantity: Number(item.quantity ?? item.qty) || 1,
-      checked: false,
+      checked: previousChecks.get(item.id) ?? false,
     })),
   }
 }
@@ -65,8 +70,8 @@ function toDeliveryOrder(order) {
 function metrics(completedOrders) {
   const now = new Date()
   const todaysOrders = completedOrders.filter((order) => {
-    const createdAt = new Date(order.createdAt || order.date || 0)
-    return createdAt.toDateString() === now.toDateString()
+    const deliveredAt = new Date(order.deliveredAt || order.createdAt || order.date || 0)
+    return deliveredAt.toDateString() === now.toDateString()
   })
   return {
     todayEarnings: todaysOrders.reduce((sum, order) => sum + (Number(order.deliveryFee) || 0), 0),
@@ -106,7 +111,10 @@ export function DeliveryProvider({ children }) {
     if (!dashboardLoaded.current) setLoading(true)
     try {
       const dashboard = await deliveryApi.getDashboard()
-      const activeOrders = (dashboard.activeOrders || []).map(toDeliveryOrder)
+      const previousActiveOrders = stateRef.current.activeOrders
+      const activeOrders = (dashboard.activeOrders || []).map((order) =>
+        toDeliveryOrder(order, previousActiveOrders.find((existing) => existing.id === order.id)),
+      )
       const completedHistory = (dashboard.completedOrders || []).map(toDeliveryOrder)
       commitState({
         ...emptyState,
@@ -276,6 +284,7 @@ export function DeliveryProvider({ children }) {
         deliveryOtp: String(otp || '').trim(),
         note: note.trim(),
         cashCollected,
+        verifiedItemIds: order.items.filter((item) => item.checked).map((item) => item.orderItemId || item.id),
       })
       const completed = toDeliveryOrder(data.order)
       commitState((current) => {

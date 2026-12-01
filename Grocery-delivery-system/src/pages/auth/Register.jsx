@@ -1,9 +1,7 @@
 import {
-  Apple,
   ArrowLeft,
   Eye,
   EyeOff,
-  Globe,
   Heart,
   Leaf,
   LockKeyhole,
@@ -17,6 +15,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import saladBowl from '../../assets/register-salad.svg'
 import { useAuth } from '../../context/AuthContext.jsx'
 import { useToast } from '../../context/ToastContext.jsx'
+import GoogleSignInButton from '../../components/auth/GoogleSignInButton.jsx'
 
 const initialValues = {
   fullName: '',
@@ -28,7 +27,7 @@ const initialValues = {
 
 function Register() {
   const toast = useToast()
-  const { loading, register } = useAuth()
+  const { loading, register, googleLogin } = useAuth()
   const navigate = useNavigate()
   const [values, setValues] = useState(initialValues)
   const [showPassword, setShowPassword] = useState(false)
@@ -92,10 +91,14 @@ function Register() {
     }
   }
 
-  const showSocialSignInMessage = (provider) => {
-    const message = `${provider} sign-up is not connected yet. Please use the form above.`
-    setSubmitError(message)
-    toast.error(message)
+  const handleGoogleSuccess = async ({ credential }) => {
+    setSubmitError('')
+    try {
+      const result = await googleLogin(credential, true)
+      navigate(result.redirectTo, { replace: true })
+    } catch (error) {
+      setSubmitError(error.message || 'Unable to continue with Google. Please try again.')
+    }
   }
 
   return (
@@ -371,21 +374,11 @@ function Register() {
             <span className="h-px flex-1 bg-slate-200" />
           </div>
 
-          <div className="space-y-3">
-            <button
-              type="button"
-              onClick={() => showSocialSignInMessage('Google')}
-              className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-full border border-slate-200 bg-white px-4 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
-            >
-              <Globe aria-hidden="true" size={17} /> Continue with Google
-            </button>
-            <button
-              type="button"
-              onClick={() => showSocialSignInMessage('Apple')}
-              className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-full border border-slate-200 bg-white px-4 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
-            >
-              <Apple aria-hidden="true" size={17} /> Continue with Apple
-            </button>
+          <div className="w-full">
+            <GoogleSignInButton
+              onSuccess={handleGoogleSuccess}
+              onError={setSubmitError}
+            />
           </div>
 
           <p className="mt-6 text-center text-sm text-slate-500">

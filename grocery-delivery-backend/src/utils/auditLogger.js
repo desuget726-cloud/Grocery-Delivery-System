@@ -44,11 +44,20 @@ function getClientMetadata(req) {
   }
 }
 
-async function logAudit({ req, user, action, entity, entityId, details }) {
+async function logAudit({
+  req,
+  user,
+  action,
+  entity,
+  entityId,
+  details,
+  client = prisma,
+  throwOnError = false,
+}) {
   const actor = user || req?.user
   try {
     const clientMetadata = getClientMetadata(req)
-    await prisma.auditLog.create({
+    await client.auditLog.create({
       data: {
         actorId: typeof actor?.id === 'string' ? actor.id : null,
         actorName: actor?.fullName || actor?.name || 'System',
@@ -61,6 +70,7 @@ async function logAudit({ req, user, action, entity, entityId, details }) {
       },
     })
   } catch (error) {
+    if (throwOnError) throw error
     console.error('Unable to write audit log:', error)
   }
 }

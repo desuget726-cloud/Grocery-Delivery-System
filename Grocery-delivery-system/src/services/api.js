@@ -125,6 +125,7 @@ export function normalizeOrder(order) {
 export const authApi = {
   register: (data) => api.post('/auth/register', data),
   login: (data) => api.post('/auth/login', data),
+  google: (credential) => api.post('/auth/google', { credential }),
   logout: (token) => api.post('/auth/logout', {}, {
     headers: token ? { Authorization: `Bearer ${token}` } : {},
   }),
@@ -135,9 +136,9 @@ export const authApi = {
   setDefaultAddress: (id) => api.patch(`/auth/addresses/${id}/default`),
   deleteAddress: (id) => api.delete(`/auth/addresses/${id}`),
   forgotPassword: (email) => api.post('/auth/forgot-password', { email }),
-  verifyOtp: (email, otp) => api.post('/auth/verify-otp', { email, otp }),
-  resetPassword: (email, otp, newPassword) =>
-    api.post('/auth/reset-password', { email, otp, newPassword }),
+  verifyOtp: (email, otp) => api.post('/auth/verify-reset-code', { email, otp }),
+  resetPassword: (resetToken, newPassword) =>
+    api.post('/auth/reset-password', { resetToken, newPassword }),
 }
 
 export const products = {
@@ -191,6 +192,7 @@ export const orders = {
     return { ...response, data: { ...response.data, order: normalizeOrder(response.data.order) } }
   },
   cancel: (id) => api.patch(`/orders/${id}/cancel`),
+  retryChapa: (id) => api.post(`/orders/${id}/pay-chapa`),
   async updateStatus(id, status) {
     const response = await api.patch(`/orders/${id}/status`, { status: normalizeOrderStatus(status) })
     return { ...response, data: { ...response.data, order: normalizeOrder(response.data.order) } }
@@ -243,7 +245,9 @@ export const deliveryStaff = {
 
 export const adminApi = {
   dashboard: () => api.get('/admin/dashboard'),
-  weeklyRevenue: () => api.get('/admin/revenue/weekly'),
+  weeklyRevenue: (period) => api.get('/admin/revenue/weekly', {
+    params: period ? { period } : undefined,
+  }),
   lowStock: () => api.get('/admin/inventory/low-stock'),
   stockMovements: () => api.get('/admin/inventory/movements'),
   orderDetail: (id) => api.get(`/admin/orders/${id}`),
@@ -260,7 +264,7 @@ export const coupons = {
 
 export const payments = {
   initializeChapa: (orderId) => api.post('/payments/chapa/initialize', { orderId }),
-  verifyChapa: (txRef) => api.post('/payments/chapa/verify', { txRef }),
+  verifyChapa: (txRef) => api.get(`/payments/chapa/verify/${encodeURIComponent(txRef)}`),
   settleCod: (data) => api.post('/payments/cod/settle', data),
   getAll: (params) => api.get('/payments', { params }),
 }

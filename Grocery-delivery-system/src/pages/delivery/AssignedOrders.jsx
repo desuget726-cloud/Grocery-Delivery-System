@@ -202,23 +202,22 @@ function AssignedOrders() {
                   Mark Picked Up <ArrowRight aria-hidden="true" size={17} />
                 </button>
               ) : delivery.status === 'Picked Up' ? (
-                <>
+                delivery.items.length > 0 && delivery.items.every((item) => item.checked) ? (
                   <button
                     type="button"
                     onClick={() => runOrderAction(() => advanceOrderStatus(delivery.id, 'Out for Delivery'), 'Delivery started.')}
-                    className="col-span-2 flex min-h-12 items-center justify-center gap-2 rounded-xl bg-[#1E8E3E] px-3 text-sm font-bold text-white hover:bg-[#0E532B] disabled:cursor-not-allowed disabled:opacity-50"
+                    className="col-span-2 flex min-h-12 items-center justify-center gap-2 rounded-xl bg-[#1E8E3E] px-3 text-sm font-bold text-white hover:bg-[#0E532B]"
                   >
                     Start Delivery <ArrowRight aria-hidden="true" size={17} />
                   </button>
-                  {!delivery.items.every((item) => item.checked) && (
+                ) : (
                     <Link
                       to={`/delivery/details/${delivery.id}`}
-                      className="col-span-2 text-center text-xs font-semibold text-[#0B4B8C] hover:underline"
+                      className="col-span-2 flex min-h-12 items-center justify-center rounded-xl border border-[#0B4B8C]/20 bg-[#0B4B8C]/5 px-3 text-sm font-bold text-[#0B4B8C] hover:bg-[#0B4B8C]/10"
                     >
-                      Verify items before starting
+                      Verify items before starting delivery
                     </Link>
-                  )}
-                </>
+                )
               ) : (
                 <Link
                   to={`/delivery/details/${delivery.id}`}

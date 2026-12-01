@@ -13,8 +13,8 @@ function ForgotPassword() {
   const navigate = useNavigate()
   const [step, setStep] = useState(1)
   const [email, setEmail] = useState('')
-  const [verificationCode, setVerificationCode] = useState('')
   const [enteredCode, setEnteredCode] = useState('')
+  const [resetToken, setResetToken] = useState('')
   const [countdown, setCountdown] = useState(0)
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
@@ -31,11 +31,16 @@ function ForgotPassword() {
     return () => window.clearTimeout(timer)
   }, [step, countdown])
 
+  useEffect(() => {
+    if (step !== 4) return undefined
+    const timer = window.setTimeout(() => navigate('/login', { replace: true }), 1800)
+    return () => window.clearTimeout(timer)
+  }, [step, navigate])
+
   const startVerification = async () => {
-    const result = await requestPasswordReset(email)
-    setVerificationCode(result.developmentOtp || '')
+    await requestPasswordReset(email)
     setEnteredCode('')
-    setCountdown(30)
+    setCountdown(60)
     setErrorMessage('')
     toast.info('Password reset verification code sent.')
   }
@@ -64,7 +69,8 @@ function ForgotPassword() {
       return
     }
     try {
-      await verifyPasswordResetOtp(email, enteredCode)
+      const token = await verifyPasswordResetOtp(email, enteredCode)
+      setResetToken(token)
       setStep(3)
       toast.success('Verification code accepted.')
     } catch (error) {
@@ -82,6 +88,11 @@ function ForgotPassword() {
       toast.error('Password must be at least 8 characters.')
       return
     }
+    if (!/[a-z]/.test(newPassword) || !/[A-Z]/.test(newPassword) || !/\d/.test(newPassword)) {
+      setErrorMessage('Use lowercase and uppercase letters and at least one number.')
+      toast.error('Use lowercase and uppercase letters and at least one number.')
+      return
+    }
     if (newPassword !== confirmPassword) {
       setErrorMessage('Passwords do not match.')
       toast.error('Passwords do not match.')
@@ -89,7 +100,7 @@ function ForgotPassword() {
     }
 
     try {
-      await resetPassword(email, enteredCode, newPassword)
+      await resetPassword(resetToken, newPassword)
       setStep(4)
     } catch (error) {
       const message = error.message || 'Unable to reset your password.'
@@ -207,7 +218,10 @@ function ForgotPassword() {
                           type="email"
                           autoComplete="email"
                           value={email}
-                          onChange={(event) => setEmail(event.target.value)}
+                          onChange={(event) => {
+                            setEmail(event.target.value)
+                            setErrorMessage('')
+                          }}
                           placeholder="you@example.com"
                           className="w-full rounded-xl border border-gray-200 bg-gray-50 py-3 pl-11 pr-4 text-sm font-normal text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-[#1E8E3E] focus:bg-white focus:ring-4 focus:ring-[#1E8E3E]/10"
                         />
@@ -229,11 +243,6 @@ function ForgotPassword() {
                       <p className="text-sm text-gray-600">
                         Enter the 6-digit code sent to <span className="font-semibold text-gray-800">{email}</span>
                       </p>
-                      {verificationCode && (
-                        <p className="mt-3 inline-flex rounded-full bg-emerald-50 px-4 py-2 text-xs font-semibold text-[#0E532B]">
-                          Development reset code: <span className="ml-1 font-extrabold tracking-widest">{verificationCode}</span>
-                        </p>
-                      )}
                     </div>
                     <label className="block text-sm font-semibold text-gray-700">
                       Verification Code
@@ -246,7 +255,10 @@ function ForgotPassword() {
                           maxLength={6}
                           pattern="[0-9]{6}"
                           value={enteredCode}
-                          onChange={(event) => setEnteredCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
+                          onChange={(event) => {
+                            setEnteredCode(event.target.value.replace(/\D/g, '').slice(0, 6))
+                            setErrorMessage('')
+                          }}
                           placeholder="Enter 6-digit code"
                           className="w-full rounded-xl border border-gray-200 bg-gray-50 py-3 pl-11 pr-4 text-center text-lg font-bold tracking-[0.35em] text-gray-900 outline-none transition placeholder:text-sm placeholder:font-normal placeholder:tracking-normal placeholder:text-gray-400 focus:border-[#1E8E3E] focus:bg-white focus:ring-4 focus:ring-[#1E8E3E]/10"
                         />
@@ -288,7 +300,10 @@ function ForgotPassword() {
                           autoComplete="new-password"
                           minLength={8}
                           value={newPassword}
-                          onChange={(event) => setNewPassword(event.target.value)}
+                          onChange={(event) => {
+                            setNewPassword(event.target.value)
+                            setErrorMessage('')
+                          }}
                           placeholder="Create a new password"
                           className="w-full rounded-xl border border-gray-200 bg-gray-50 py-3 pl-11 pr-12 text-sm font-normal text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-[#1E8E3E] focus:bg-white focus:ring-4 focus:ring-[#1E8E3E]/10"
                         />
@@ -317,13 +332,25 @@ function ForgotPassword() {
                         <KeyRound aria-hidden="true" size={18} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-gray-400" />
                         <input
                           required
-                          type="password"
+                          type={showPassword ? 'text' : 'password'}
                           autoComplete="new-password"
                           value={confirmPassword}
-                          onChange={(event) => setConfirmPassword(event.target.value)}
+                          onChange={(event) => {
+                            setConfirmPassword(event.target.value)
+                            setErrorMessage('')
+                          }}
                           placeholder="Re-enter your new password"
                           className="w-full rounded-xl border border-gray-200 bg-gray-50 py-3 pl-11 pr-4 text-sm font-normal text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-[#1E8E3E] focus:bg-white focus:ring-4 focus:ring-[#1E8E3E]/10"
                         />
+                        <button
+                          type="button"
+                          aria-label={showPassword ? 'Hide password' : 'Show password'}
+                          aria-pressed={showPassword}
+                          onClick={() => setShowPassword((visible) => !visible)}
+                          className="absolute right-3 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-gray-400 transition hover:bg-gray-100 hover:text-gray-700"
+                        >
+                          {showPassword ? <EyeOff aria-hidden="true" size={18} /> : <Eye aria-hidden="true" size={18} />}
+                        </button>
                       </span>
                     </label>
                     {errorMessage && <p role="alert" className="rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-700">{errorMessage}</p>}
