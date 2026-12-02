@@ -15,16 +15,29 @@ function Home() {
   const [heroImageFailed, setHeroImageFailed] = useState(false)
   const [categories, setCategories] = useState([])
   const [products, setProducts] = useState([])
+  const [isLoading, setIsLoading] = useState(true)
+  const [catalogError, setCatalogError] = useState('')
 
   useEffect(() => {
     let active = true
+
     Promise.all([categoriesApi.getAll(), productsApi.getAll({ sort: 'newest' })])
       .then(([nextCategories, nextProducts]) => {
         if (!active) return
         setCategories(nextCategories)
         setProducts(nextProducts)
+        setCatalogError('')
       })
-      .catch((error) => toast.error(getApiErrorMessage(error, 'Could not load the catalog.')))
+      .catch((error) => {
+        if (!active) return
+        const message = getApiErrorMessage(error, 'Could not load the catalog.')
+        setCatalogError(message)
+        toast.error(message)
+      })
+      .finally(() => {
+        if (active) setIsLoading(false)
+      })
+
     return () => {
       active = false
     }
@@ -32,7 +45,10 @@ function Home() {
 
   const newestFirst = (first, second) =>
     (Date.parse(second.createdAt || '') || 0) - (Date.parse(first.createdAt || '') || 0)
-  const newArrivals = [...products].sort(newestFirst).slice(0, 5)
+  const visibleCategories = categories.filter(
+    (categoryRecord) => Number(categoryRecord._count?.products) > 0,
+  )
+  const newArrivals = products.slice(0, 5)
   const featuredProducts = products
     .filter((product) => product.featured)
     .sort(newestFirst)
@@ -77,15 +93,13 @@ function Home() {
         </div>
 
         <div className="relative z-10 lg:col-span-5">
-          <div className="relative aspect-[4/3] overflow-hidden rounded-2xl bg-white p-2 ring-4 ring-white shadow-xl">
-            {heroImageFailed ? (
-              <div className="h-full rounded-2xl bg-gradient-to-br from-emerald-300 via-[#1E8E3E] to-[#072916]" />
-            ) : (
+          <div className="relative aspect-[4/3] overflow-hidden rounded-2xl bg-gradient-to-br from-emerald-300 via-[#1E8E3E] to-[#072916] ring-4 ring-white shadow-xl">
+            {!heroImageFailed && (
               <img
-                src="https://images.unsplash.com/photo-1540420773420-3366772f4999?auto=format&fit=crop&w=1200&q=85"
+                src="https://images.unsplash.com/photo-1540420773420-3366772f4999?auto=format&fit=crop&w=1600&q=90"
                 alt="A colorful basket of fresh market produce"
                 onError={() => setHeroImageFailed(true)}
-                className="h-full w-full rounded-2xl object-cover"
+                className="w-full h-full rounded-2xl object-cover"
               />
             )}
             <div className="absolute bottom-3 left-3 flex w-max max-w-[calc(100%-1.5rem)] items-center gap-2 rounded-2xl border border-white/70 bg-white px-4 py-3 text-sm font-bold text-[#0E532B] shadow-xl sm:bottom-4 sm:left-4 sm:max-w-none">
@@ -113,9 +127,13 @@ function Home() {
             View all <ArrowRight aria-hidden="true" size={16} />
           </Link>
         </div>
-        {categories.length > 0 ? (
+        {isLoading ? (
+          <p role="status" className="text-sm text-slate-500">Loading categories...</p>
+        ) : catalogError ? (
+          <p role="alert" className="text-sm text-rose-700">Categories could not be loaded: {catalogError}</p>
+        ) : visibleCategories.length > 0 ? (
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
-            {categories.map((categoryRecord) => {
+            {visibleCategories.map((categoryRecord) => {
               const category = categoryRecord.name
               return (
                 <Link
@@ -141,7 +159,7 @@ function Home() {
             })}
           </div>
         ) : (
-          <p className="text-sm text-slate-500">No categories yet.</p>
+          <p className="text-sm text-slate-500">No categories with products are available yet.</p>
         )}
       </section>
 
@@ -159,12 +177,16 @@ function Home() {
           </Link>
         </div>
         <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-          {newArrivals.map((product) => (
+          {!isLoading && !catalogError && newArrivals.map((product) => (
             <ProductCard key={product.id} product={product} />
           ))}
-          {newArrivals.length === 0 && (
-            <p className="text-sm text-slate-500">No products yet.</p>
-          )}
+          {isLoading ? (
+            <p role="status" className="text-sm text-slate-500">Loading new arrivals...</p>
+          ) : catalogError ? (
+            <p role="alert" className="text-sm text-rose-700">New arrivals could not be loaded: {catalogError}</p>
+          ) : newArrivals.length === 0 ? (
+            <p className="text-sm text-slate-500">No products are available yet.</p>
+          ) : null}
         </div>
       </section>
 
@@ -182,12 +204,16 @@ function Home() {
           </Link>
         </div>
         <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-          {featuredProducts.map((product) => (
+          {!isLoading && !catalogError && featuredProducts.map((product) => (
             <ProductCard key={product.id} product={product} />
           ))}
-          {featuredProducts.length === 0 && (
-            <p className="text-sm text-slate-500">No featured products yet.</p>
-          )}
+          {isLoading ? (
+            <p role="status" className="text-sm text-slate-500">Loading featured products...</p>
+          ) : catalogError ? (
+            <p role="alert" className="text-sm text-rose-700">Featured products could not be loaded: {catalogError}</p>
+          ) : featuredProducts.length === 0 ? (
+            <p className="text-sm text-slate-500">No featured products are available yet.</p>
+          ) : null}
         </div>
       </section>
 

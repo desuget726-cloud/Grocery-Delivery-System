@@ -5,6 +5,7 @@ import {
   ChevronDown,
   Clock3,
   CreditCard,
+  Download,
   MapPin,
   Package,
   PackageCheck,
@@ -18,7 +19,8 @@ import {
   UserRound,
   X,
 } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Link, useParams } from 'react-router-dom'
 import logo from '../../assets/logo.png'
 import OrderStatus from '../../components/OrderStatus.jsx'
@@ -182,6 +184,9 @@ function ReceiptBarcode({ value }) {
 }
 
 function ReceiptModal({ order, onClose }) {
+  const receiptRef = useRef(null)
+  const [isGeneratingPdf, setIsGeneratingPdf] = useState(false)
+  const toast = useToast()
   const { subtotal, discount, deliveryFee, total } = getOrderTotals(order)
   const paymentMethod = order.paymentMethod || 'Not specified'
   const isCod = paymentLabel(paymentMethod) === 'COD'
@@ -199,6 +204,81 @@ function ReceiptModal({ order, onClose }) {
   const customerName = order.address?.name || order.customerName || 'Customer'
   const customerPhone = order.address?.phone || order.customerPhone || ''
   const address = getOrderAddress(order)
+  const receiptId = `RCP-${order.id}`
+
+  const printReceipt = () => {
+    const previousTitle = document.title
+    const restoreTitle = () => {
+      document.title = previousTitle
+      window.removeEventListener('afterprint', restoreTitle)
+    }
+
+    document.title = `Receipt-${receiptId}`
+    window.addEventListener('afterprint', restoreTitle, { once: true })
+    try {
+      window.print()
+    } catch (error) {
+      restoreTitle()
+      throw error
+    }
+  }
+
+  const downloadReceiptPdf = async () => {
+    const receiptElement = receiptRef.current
+    if (!receiptElement || isGeneratingPdf) return
+
+    setIsGeneratingPdf(true)
+    try {
+      const [{ toPng }, { jsPDF }] = await Promise.all([
+        import('html-to-image'),
+        import('jspdf'),
+      ])
+      await document.fonts.ready
+      await Promise.all(
+        Array.from(receiptElement.querySelectorAll('img')).map((image) => image.decode()),
+      )
+      const imageData = await toPng(receiptElement, {
+        backgroundColor: '#ffffff',
+        pixelRatio: 2,
+        filter: (node) => !(
+          node instanceof Element
+          && node.classList.contains('customer-receipt-no-print')
+        ),
+      })
+      const image = new Image()
+      image.src = imageData
+      await image.decode()
+
+      const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' })
+      const pageWidth = pdf.internal.pageSize.getWidth()
+      const pageHeight = pdf.internal.pageSize.getHeight()
+      const margin = 12
+      const contentWidth = pageWidth - margin * 2
+      const contentHeight = pageHeight - margin * 2
+      const imageHeight = image.naturalHeight / image.naturalWidth * contentWidth
+      const pageCount = Math.ceil(imageHeight / contentHeight)
+
+      for (let page = 0; page < pageCount; page += 1) {
+        if (page > 0) pdf.addPage()
+        pdf.addImage(
+          imageData,
+          'PNG',
+          margin,
+          margin - page * contentHeight,
+          contentWidth,
+          imageHeight,
+        )
+      }
+
+      pdf.save(`Receipt-${receiptId}.pdf`)
+      toast.success('Receipt PDF downloaded.')
+    } catch (error) {
+      console.error('Could not generate receipt PDF.', error)
+      toast.error('Could not generate the receipt PDF. Please try again.')
+    } finally {
+      setIsGeneratingPdf(false)
+    }
+  }
 
   useEffect(() => {
     const handleKeyDown = (event) => {
@@ -208,7 +288,7 @@ function ReceiptModal({ order, onClose }) {
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [onClose])
 
-  return (
+  return createPortal((
     <div
       className="order-receipt-overlay fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-950/50 p-4"
       role="presentation"
@@ -217,16 +297,40 @@ function ReceiptModal({ order, onClose }) {
       }}
     >
       <style>{`
+        @page {
+          margin: 12mm;
+        }
+
         @media print {
-          body * { visibility: hidden !important; }
-          .customer-order-receipt, .customer-order-receipt * { visibility: visible !important; }
-          .customer-order-receipt {
-            position: fixed !important;
-            inset: 0 !important;
-            width: 100% !important;
-            max-width: none !important;
+          html, body, #root {
+            min-height: 0 !important;
+            height: auto !important;
             margin: 0 !important;
-            border: 0 !important;
+          }
+          body > * { display: none !important; }
+          .order-receipt-overlay {
+            display: block !important;
+            position: static !important;
+            inset: auto !important;
+            width: auto !important;
+            height: auto !important;
+            min-height: 0 !important;
+            overflow: visible !important;
+            padding: 0 !important;
+            background: transparent !important;
+          }
+          .customer-order-receipt, .customer-order-receipt * {
+            -webkit-print-color-adjust: exact !important;
+            print-color-adjust: exact !important;
+          }
+          .customer-order-receipt {
+            position: static !important;
+            width: auto !important;
+            max-width: none !important;
+            max-height: none !important;
+            height: auto !important;
+            margin: 0 !important;
+            overflow: visible !important;
             box-shadow: none !important;
             background: white !important;
           }
@@ -234,6 +338,7 @@ function ReceiptModal({ order, onClose }) {
         }
       `}</style>
       <section
+        ref={receiptRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="order-receipt-title"
@@ -243,7 +348,7 @@ function ReceiptModal({ order, onClose }) {
         <header className="flex flex-wrap items-start justify-between gap-4 border-b border-dashed border-gray-300 bg-gradient-to-r from-[#F3FAF6] via-white to-[#FFF4EC] px-6 py-5">
           <div className="min-w-0">
             <div className="flex items-center gap-3">
-              <img src={logo} alt="" className="h-11 w-11 rounded-xl bg-white p-1 shadow-sm" />
+              <img src={logo} alt="" crossOrigin="anonymous" className="h-11 w-11 rounded-xl bg-white p-1 shadow-sm" />
               <div>
                 <p className="text-sm font-extrabold tracking-tight">
                   <span className="text-[#0E532B]">GROCERY</span>{' '}
@@ -372,17 +477,26 @@ function ReceiptModal({ order, onClose }) {
             </button>
             <button
               type="button"
-              onClick={() => window.print()}
+              onClick={downloadReceiptPdf}
+              disabled={isGeneratingPdf}
               className="inline-flex items-center gap-2 rounded-xl bg-[#1E8E3E] px-4 py-2.5 text-sm font-bold text-white transition hover:bg-[#0E532B]"
             >
+              <Download aria-hidden="true" size={16} />
+              {isGeneratingPdf ? 'Generating PDF...' : 'Download PDF'}
+            </button>
+            <button
+              type="button"
+              onClick={printReceipt}
+              className="inline-flex items-center gap-2 rounded-xl border border-gray-200 px-4 py-2.5 text-sm font-bold text-gray-700 transition hover:border-[#0B4B8C] hover:text-[#0B4B8C]"
+            >
               <Printer aria-hidden="true" size={16} />
-              Print / Save PDF
+              Print
             </button>
           </div>
         </footer>
       </section>
     </div>
-  )
+  ), document.body)
 }
 
 function CancelOrderModal({ order, onCancel, onConfirm }) {
