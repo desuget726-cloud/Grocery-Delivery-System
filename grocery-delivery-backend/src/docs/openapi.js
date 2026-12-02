@@ -248,7 +248,7 @@ module.exports = {
     '/api/orders/my-orders': {
       get: operation('Orders & Checkout', "List the authenticated customer's orders", {
         protected: true,
-        description: customerOnly,
+        description: customerOnly + ' Includes the delivery PIN and assigned rider name/phone for the customer.',
       }),
     },
     '/api/orders/{id}/reviews': {
@@ -355,14 +355,29 @@ module.exports = {
     '/api/delivery/dashboard': {
       get: operation('Delivery / Rider', 'Get rider availability, assigned zone, and assigned orders', {
         protected: true,
-        description: deliveryOnly + ' Active and completed assigned orders are included in this response.',
+        description: deliveryOnly + ' Active and completed assigned orders are included; delivery PINs are never returned to riders.',
+      }),
+    },
+    '/api/delivery/daily-report': {
+      get: operation('Delivery / Rider', 'Get the rider daily order and COD report', {
+        protected: true,
+        description: deliveryOnly + ' Dates are local calendar dates in DAILY_REPORT_TIME_ZONE (defaults to Africa/Addis_Ababa). The report separates unlinked active deliveries from submitted/settled batches.',
+        parameters: [queryParameter('date', 'Report date in YYYY-MM-DD format.')],
+      }),
+    },
+    '/api/delivery/daily-settlements': {
+      post: operation('Delivery / Rider', 'Submit an end-of-day COD cash handover request', {
+        protected: true,
+        description: deliveryOnly + ' Creates the next settlement batch from unsettled deliveries on the selected date, links those orders to it, and computes its COD amount. Multiple batches may be submitted per date.',
+        body: 'DailySettlementRequest',
+        successCode: 201,
       }),
     },
     '/api/delivery/orders/{id}/complete': {
       parameters: [idParameter],
       post: operation('Delivery / Rider', 'Complete an assigned delivery', {
         protected: true,
-        description: deliveryOnly,
+        description: deliveryOnly + ' Requires the customer-provided four-digit PIN and does not return the PIN.',
         body: 'CompleteDeliveryRequest',
       }),
     },
@@ -432,6 +447,21 @@ module.exports = {
       delete: operation('Admin', 'Delete a delivery staff account', {
         protected: true,
         description: adminOnly,
+      }),
+    },
+    '/api/admin/delivery-staff/{id}/daily-report': {
+      parameters: [idParameter],
+      get: operation('Admin', 'View a rider daily report and settlement batches', {
+        protected: true,
+        description: adminOnly + ' Active/unsettled deliveries and submitted/settled batches are returned separately.',
+        parameters: [queryParameter('date', 'Report date in YYYY-MM-DD format.')],
+      }),
+    },
+    '/api/admin/daily-settlements/{id}/confirm': {
+      parameters: [idParameter],
+      post: operation('Admin', 'Confirm cash receipt and settle a rider handover', {
+        protected: true,
+        description: adminOnly + ' Confirms the specific batch, atomically decrements the rider COD balance by that batch amount, and audit logs the action.',
       }),
     },
     '/api/admin/orders/{id}': {
@@ -533,6 +563,14 @@ module.exports = {
         properties: {
           resetToken: { type: 'string' },
           newPassword: { type: 'string', minLength: 8, format: 'password' },
+        },
+        DailySettlementRequest: {
+          type: 'object',
+          required: ['date'],
+          properties: {
+            date: { type: 'string', format: 'date' },
+            note: { type: 'string', maxLength: 1000 },
+          },
         },
       },
       ProductFields: {

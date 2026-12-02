@@ -3,6 +3,7 @@ import {
   Clock3,
   MapPin,
   ShoppingBasket,
+  Tag,
 } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -11,8 +12,8 @@ import { useCart } from '../../context/CartContext.jsx'
 import { useDelivery } from '../../context/DeliveryContext.jsx'
 import { useStoreSettings } from '../../context/StoreSettingsContext.jsx'
 import { useToast } from '../../context/ToastContext.jsx'
-import { getApiErrorMessage, orders as ordersApi, payments as paymentsApi } from '../../services/api.js'
-import { getDeliveryFee } from '../../utils/cartPricing.js'
+import { coupons as couponsApi, getApiErrorMessage, orders as ordersApi, payments as paymentsApi } from '../../services/api.js'
+import { getCouponDiscount, getDeliveryFee } from '../../utils/cartPricing.js'
 import formatCurrency from '../../utils/formatCurrency.js'
 
 const codMaxOrderTotal = Number(import.meta.env.VITE_COD_MAX_ORDER_TOTAL || 5000)
@@ -20,7 +21,7 @@ const codMaxOrderTotal = Number(import.meta.env.VITE_COD_MAX_ORDER_TOTAL || 5000
 function Checkout() {
   const toast = useToast()
   const storeSettings = useStoreSettings()
-  const { cart, totalPrice, clearCart, promoCode, coupon } = useCart()
+  const { cart, totalPrice, clearCart, promoCode, setPromoCode, coupon, setCoupon } = useCart()
   const { deliveryZones, deliveryZonesLoading } = useDelivery()
   const { user } = useAuth()
   const [paymentMethod, setPaymentMethod] = useState('Cash on Delivery')
@@ -30,6 +31,10 @@ function Checkout() {
   const [placedOrder, setPlacedOrder] = useState(null)
   const [isProcessing, setIsProcessing] = useState(false)
   const [paymentError, setPaymentError] = useState('')
+  const [promoInput, setPromoInput] = useState(promoCode)
+  const [promoError, setPromoError] = useState('')
+  const [promoMessage, setPromoMessage] = useState('')
+  const [isValidatingPromo, setIsValidatingPromo] = useState(false)
   const deliverySlots = (storeSettings?.timeSlots || [])
     .filter((slot) => typeof slot === 'string' || (slot && slot.active !== false))
     .map((slot) => typeof slot === 'string' ? slot : slot.name)
@@ -41,11 +46,7 @@ function Checkout() {
   const activeDeliverySlot = deliverySlots.includes(deliverySlot)
     ? deliverySlot
     : deliverySlots[0] || ''
-  const discount = coupon?.discountType === 'PERCENTAGE'
-    ? Math.min(totalPrice, totalPrice * Number(coupon.value) / 100)
-    : coupon?.discountType === 'FIXED'
-      ? Math.min(totalPrice, Number(coupon.value))
-      : 0
+  const discount = getCouponDiscount(coupon, totalPrice)
   const deliveryFee = getDeliveryFee(
     storeSettings,
     totalPrice,
@@ -62,6 +63,45 @@ function Checkout() {
   const activePaymentMethod = availablePaymentMethods.includes(paymentMethod)
     ? paymentMethod
     : availablePaymentMethods[0] || ''
+
+  const applyPromoCode = async (event) => {
+    event.preventDefault()
+    const normalizedCode = promoInput.trim().toUpperCase()
+    if (!normalizedCode) {
+      const message = 'Enter a promo code first.'
+      setPromoError(message)
+      setPromoMessage('')
+      toast.error(message)
+      return
+    }
+
+    setIsValidatingPromo(true)
+    try {
+      const { data } = await couponsApi.validate({ code: normalizedCode, subtotal: totalPrice })
+      setCoupon(data.coupon)
+      setPromoCode(normalizedCode)
+      setPromoInput(normalizedCode)
+      setPromoError('')
+      setPromoMessage(`${normalizedCode} applied successfully.`)
+      toast.success(`${normalizedCode} applied successfully.`)
+    } catch (error) {
+      const message = getApiErrorMessage(error, 'That promo code is not valid.')
+      setPromoError(message)
+      setPromoMessage('')
+      toast.error(message)
+    } finally {
+      setIsValidatingPromo(false)
+    }
+  }
+
+  const removePromoCode = () => {
+    setPromoCode('')
+    setCoupon(null)
+    setPromoInput('')
+    setPromoError('')
+    setPromoMessage('')
+    toast.info('Promo code removed.')
+  }
 
   const handleSubmit = async (event) => {
     event.preventDefault()
@@ -420,6 +460,45 @@ function Checkout() {
 
         <aside className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
           <h2 className="text-lg font-bold text-[#0E532B]">Order Summary</h2>
+          <div className="mt-4">
+            <label htmlFor="checkout-promo-code" className="text-sm font-semibold text-slate-700">
+              Promo / Coupon Code
+            </label>
+            <div className="mt-2 flex gap-2">
+              <input
+                id="checkout-promo-code"
+                name="promoCode"
+                value={promoInput}
+                onChange={(event) => setPromoInput(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') applyPromoCode(event)
+                }}
+                placeholder="Enter code"
+                autoComplete="off"
+                className="min-w-0 flex-1 rounded-xl border border-slate-300 px-3 py-2.5 text-sm uppercase outline-none focus:border-[#1E8E3E] focus:ring-2 focus:ring-[#1E8E3E]/15"
+              />
+              <button
+                type="button"
+                onClick={applyPromoCode}
+                disabled={isValidatingPromo}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#0B4B8C] px-3 py-2.5 text-sm font-bold text-white transition hover:bg-[#083c70] disabled:opacity-60"
+              >
+                <Tag aria-hidden="true" size={15} />
+                {isValidatingPromo ? 'Checking…' : 'Apply'}
+              </button>
+            </div>
+            {promoError && <p role="alert" className="mt-2 text-xs font-medium text-rose-700">{promoError}</p>}
+            {promoMessage && <p role="status" className="mt-2 text-xs font-medium text-[#1E8E3E]">{promoMessage}</p>}
+            {promoCode && (
+              <button
+                type="button"
+                onClick={removePromoCode}
+                className="mt-2 text-xs font-semibold text-slate-500 underline hover:text-[#F04E00]"
+              >
+                Remove {promoCode}
+              </button>
+            )}
+          </div>
           <ul className="mt-4 max-h-56 space-y-3 overflow-y-auto border-b border-slate-100 pb-4">
             {cart.map((item) => (
               <li key={item.id} className="flex justify-between gap-3 text-sm">
@@ -440,7 +519,9 @@ function Checkout() {
             <div className="flex justify-between gap-3 text-slate-600">
               <dt>Discount{promoCode ? ` (${promoCode})` : ''}</dt>
               <dd className="text-[#1E8E3E]">
-                {discount > 0 ? `−${formatCurrency(discount)}` : formatCurrency(0)}
+                {discount > 0
+                  ? `−${formatCurrency(discount)}`
+                  : coupon?.discountType === 'FREE_DELIVERY' ? 'Free delivery' : formatCurrency(0)}
               </dd>
             </div>
             <div className="flex justify-between gap-3 text-slate-600">

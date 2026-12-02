@@ -19,7 +19,6 @@ const navigation = [
   { translationKey: 'dashboard', to: '/delivery', end: true },
   { translationKey: 'assignedOrders', to: '/delivery/assigned-orders' },
   { translationKey: 'history', to: '/delivery/history' },
-  { translationKey: 'auditLogs', to: '/delivery/audit-logs' },
 ]
 
 function DeliveryLayout() {
@@ -85,7 +84,7 @@ function DeliveryLayout() {
                   }`
                 }
               >
-                {translationKey === 'auditLogs' ? 'Audit Logs' : t(translationKey)}
+                {t(translationKey)}
                 {translationKey === 'assignedOrders' && (
                   <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-[#F04E00] px-1.5 text-[10px] font-bold text-white">
                     {loading ? '…' : activeOrders.length}
@@ -212,13 +211,10 @@ function DeliveryLayout() {
             {translationKey === 'dashboard' && <LayoutDashboard aria-hidden="true" size={20} />}
             {translationKey === 'assignedOrders' && <ClipboardList aria-hidden="true" size={20} />}
             {translationKey === 'history' && <History aria-hidden="true" size={20} />}
-            {translationKey === 'auditLogs' && <ClipboardList aria-hidden="true" size={20} />}
             <span className="flex items-center gap-1.5">
               {translationKey === 'assignedOrders'
                 ? t('orders')
-                : translationKey === 'auditLogs'
-                  ? 'Audit Logs'
-                  : t(translationKey)}
+                : t(translationKey)}
               {translationKey === 'assignedOrders' && (
                 <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-[#F04E00] px-1 text-[9px] font-bold text-white">
                   {loading ? '…' : activeOrders.length}

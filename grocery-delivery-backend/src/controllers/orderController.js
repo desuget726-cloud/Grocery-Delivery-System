@@ -2,6 +2,7 @@ const crypto = require('crypto')
 const prisma = require('../config/prisma')
 const { logAudit } = require('../utils/auditLogger')
 const { httpError, positiveInteger, requiredString } = require('../utils/http')
+const { couponDiscount, validateCouponEligibility } = require('../utils/coupon')
 
 const orderStatusValues = ['PLACED', 'CONFIRMED', 'PREPARING', 'PACKED', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELED']
 const orderStatusAliases = {
@@ -64,35 +65,29 @@ function deliveryOtp() {
   return crypto.randomInt(1000, 10000).toString()
 }
 
-async function applyCoupon(tx, code, subtotal) {
+function withoutDeliveryOtp(order) {
+  const { deliveryOtp: _deliveryOtp, ...safeOrder } = order
+  return safeOrder
+}
+
+async function applyCoupon(tx, code, subtotal, userId) {
   if (!code) return { coupon: null, discount: 0, freeDelivery: false }
   const coupon = await tx.coupon.findUnique({ where: { code: String(code).trim().toUpperCase() } })
-  const now = new Date()
-  if (!coupon || !coupon.isActive || (coupon.expiryDate && coupon.expiryDate <= now)) {
-    throw httpError(400, 'Coupon is invalid or expired')
+  await validateCouponEligibility(tx, coupon, subtotal, userId)
+  const updated = await tx.coupon.updateMany({
+    where: {
+      id: coupon.id,
+      isActive: true,
+      ...(coupon.usageLimit === null ? {} : { usedCount: { lt: coupon.usageLimit } }),
+    },
+    data: { usedCount: { increment: 1 } },
+  })
+  if (updated.count !== 1) throw httpError(409, `Coupon ${coupon.code} usage limit has been reached.`)
+  return {
+    coupon,
+    discount: couponDiscount(coupon, subtotal),
+    freeDelivery: coupon.discountType === 'FREE_DELIVERY',
   }
-  if (coupon.usageLimit !== null && coupon.usedCount >= coupon.usageLimit) {
-    throw httpError(400, 'Coupon usage limit has been reached')
-  }
-  if (subtotal < Number(coupon.minOrder)) throw httpError(400, 'Order does not meet the coupon minimum')
-
-  if (coupon.usageLimit !== null) {
-    const reserved = await tx.coupon.updateMany({
-      where: { id: coupon.id, usedCount: { lt: coupon.usageLimit }, isActive: true },
-      data: { usedCount: { increment: 1 } },
-    })
-    if (reserved.count !== 1) throw httpError(409, 'Coupon usage limit has been reached')
-  } else {
-    await tx.coupon.update({ where: { id: coupon.id }, data: { usedCount: { increment: 1 } } })
-  }
-
-  if (coupon.discountType === 'PERCENTAGE') {
-    return { coupon, discount: Math.min(subtotal, subtotal * Number(coupon.value) / 100), freeDelivery: false }
-  }
-  if (coupon.discountType === 'FIXED') {
-    return { coupon, discount: Math.min(subtotal, Number(coupon.value)), freeDelivery: false }
-  }
-  return { coupon, discount: 0, freeDelivery: true }
 }
 
 exports.createOrder = async (req, res) => {
@@ -150,9 +145,10 @@ exports.createOrder = async (req, res) => {
     const minOrderAmount = Number(settings.minOrderAmount)
     if (subtotal < minOrderAmount) throw httpError(400, `The minimum order amount is ${minOrderAmount} ETB`)
     const couponCode = req.body.couponCode || req.body.promoCode
-    const couponResult = await applyCoupon(tx, couponCode, subtotal)
+    const couponResult = await applyCoupon(tx, couponCode, subtotal, req.user.id)
     const threshold = Number(settings.freeDeliveryThreshold)
-    const deliveryFee = couponResult.freeDelivery || subtotal >= threshold ? 0 : Number(zone.deliveryFee)
+    const regularDeliveryFee = subtotal >= threshold ? 0 : Number(zone.deliveryFee)
+    const deliveryFee = couponResult.freeDelivery ? 0 : regularDeliveryFee
     const discount = couponResult.discount
     const total = Math.max(0, subtotal - discount + deliveryFee)
     if (method === 'COD' && total > codMaxOrderTotal) {
@@ -181,6 +177,17 @@ exports.createOrder = async (req, res) => {
       },
       include: { items: true, customer: { select: { id: true, fullName: true, email: true, phone: true } } },
     })
+
+    if (couponResult.coupon) {
+      await tx.couponRedemption.create({
+        data: {
+          couponId: couponResult.coupon.id,
+          orderId: created.id,
+          userId: req.user.id,
+          discountAmount: (discount + Math.max(0, regularDeliveryFee - deliveryFee)).toFixed(2),
+        },
+      })
+    }
 
     await tx.transaction.create({
       data: {
@@ -230,7 +237,12 @@ exports.myOrders = async (req, res) => {
     },
     orderBy: { createdAt: 'desc' },
   })
-  return res.json({ orders })
+  return res.json({
+    orders: orders.map((order) => ({
+      ...order,
+      rider: order.rider ? { ...order.rider, name: order.rider.fullName } : null,
+    })),
+  })
 }
 
 exports.submitOrderReviews = async (req, res) => {
@@ -363,7 +375,7 @@ exports.cancelOrder = async (req, res) => {
         orderStatus: { in: ['PLACED', 'CONFIRMED', 'PREPARING', 'PACKED'] },
         paymentStatus: { not: 'PAID' },
       },
-      data: { orderStatus: 'CANCELED', paymentStatus: 'FAILED' },
+      data: { orderStatus: 'CANCELED', paymentStatus: 'FAILED', canceledAt: new Date() },
     })
     if (updated.count !== 1) throw httpError(409, 'Order status changed; refresh and try again')
     await tx.transaction.updateMany({
@@ -470,8 +482,11 @@ exports.updateOrderStatus = async (req, res) => {
       },
       data: {
         orderStatus,
+        ...(orderStatus === 'OUT_FOR_DELIVERY' && !/^\d{4}$/.test(current.deliveryOtp)
+          ? { deliveryOtp: deliveryOtp() }
+          : {}),
         ...(orderStatus === 'DELIVERED' ? { deliveredAt: now } : {}),
-        ...(orderStatus === 'CANCELED' ? { paymentStatus: 'FAILED' } : {}),
+        ...(orderStatus === 'CANCELED' ? { paymentStatus: 'FAILED', canceledAt: now } : {}),
       },
     })
     if (!changed.count) throw httpError(409, 'Order status changed; refresh and try again')
@@ -511,7 +526,7 @@ exports.updateOrderStatus = async (req, res) => {
     entityId: order.id,
     details: `Changed order ${order.orderCode} status from ${existing.orderStatus} to ${orderStatus}.`,
   })
-  return res.json({ order })
+  return res.json({ order: withoutDeliveryOtp(order) })
 }
 
 exports.collectCodCash = async (req, res) => {
@@ -580,7 +595,7 @@ exports.collectCodCash = async (req, res) => {
     })
     return updatedOrder
   })
-  return res.json({ order })
+  return res.json({ order: withoutDeliveryOtp(order) })
 }
 
 exports.assignRider = async (req, res) => {
@@ -594,17 +609,37 @@ exports.assignRider = async (req, res) => {
     ? await prisma.user.findFirst({ where: { id: riderId, role: 'DELIVERY', status: 'ACTIVE' } })
     : null
   if (riderId && !rider) throw httpError(404, 'Active delivery staff member not found')
-  const existing = await prisma.order.findUnique({ where: { id: req.params.id }, select: { orderStatus: true } })
+  const existing = await prisma.order.findUnique({
+    where: { id: req.params.id },
+    select: { orderStatus: true, riderId: true },
+  })
   if (!existing) throw httpError(404, 'Order not found')
   const assignableStatuses = ['PLACED', 'CONFIRMED', 'PREPARING', 'PACKED', 'OUT_FOR_DELIVERY', 'DELIVERED']
   if (!assignableStatuses.includes(existing.orderStatus)) {
     throw httpError(409, 'Only active or delivered orders can be assigned to a delivery rider')
   }
-  const changed = await prisma.order.updateMany({
-    where: { id: req.params.id, orderStatus: { in: assignableStatuses } },
-    data: { riderId },
+  await prisma.$transaction(async (tx) => {
+    const changed = await tx.order.updateMany({
+      where: {
+        id: req.params.id,
+        orderStatus: { in: assignableStatuses },
+        riderId: existing.riderId,
+      },
+      data: { riderId },
+    })
+    if (!changed.count) throw httpError(409, 'Order was not found or is no longer assignable')
+    if (existing.riderId && existing.riderId !== riderId) {
+      await tx.deliveryAssignment.updateMany({
+        where: { orderId: req.params.id, riderId: existing.riderId, unassignedAt: null },
+        data: { unassignedAt: new Date() },
+      })
+    }
+    if (riderId && existing.riderId !== riderId) {
+      await tx.deliveryAssignment.create({
+        data: { orderId: req.params.id, riderId },
+      })
+    }
   })
-  if (!changed.count) throw httpError(409, 'Order was not found or is no longer assignable')
   const order = await prisma.order.findUnique({
     where: { id: req.params.id },
     include: { rider: { select: { id: true, fullName: true, phone: true } }, items: true },
@@ -619,7 +654,7 @@ exports.assignRider = async (req, res) => {
       ? `Assigned ${rider.fullName} to order ${order.orderCode}.`
       : `Unassigned the delivery rider from order ${order.orderCode}.`,
   })
-  return res.json({ order })
+  return res.json({ order: withoutDeliveryOtp(order) })
 }
 
 exports.deliveryDashboard = async (req, res) => {
@@ -637,10 +672,10 @@ exports.deliveryDashboard = async (req, res) => {
     assignedZone: user.assignedZone,
     activeOrders: orders
       .filter((order) => !['DELIVERED', 'CANCELED'].includes(order.orderStatus))
-      .map(({ deliveryOtp, ...order }) => order),
+      .map(withoutDeliveryOtp),
     completedOrders: orders
       .filter((order) => order.orderStatus === 'DELIVERED')
-      .map(({ deliveryOtp, ...order }) => order),
+      .map(withoutDeliveryOtp),
   })
 }
 
@@ -784,7 +819,12 @@ exports.advanceDelivery = async (req, res) => {
   }
   const result = await prisma.order.updateMany({
     where: { id: order.id, riderId: req.user.id, orderStatus: order.orderStatus },
-    data: { orderStatus: target },
+    data: {
+      orderStatus: target,
+      ...(target === 'OUT_FOR_DELIVERY' && !/^\d{4}$/.test(order.deliveryOtp)
+        ? { deliveryOtp: deliveryOtp() }
+        : {}),
+    },
   })
   if (result.count !== 1) throw httpError(409, 'Order status changed; refresh and try again')
   const updatedOrder = await prisma.order.findUnique({ where: { id: order.id }, include: { items: true } })
@@ -796,15 +836,21 @@ exports.advanceDelivery = async (req, res) => {
     entityId: updatedOrder.id,
     details: `Advanced order ${updatedOrder.orderCode} to ${target}.`,
   })
-  return res.json({ order: updatedOrder })
+  return res.json({ order: withoutDeliveryOtp(updatedOrder) })
 }
 
 exports.declineDelivery = async (req, res) => {
-  const result = await prisma.order.updateMany({
-    where: { id: req.params.id, riderId: req.user.id, orderStatus: 'PLACED' },
-    data: { riderId: null },
+  await prisma.$transaction(async (tx) => {
+    const result = await tx.order.updateMany({
+      where: { id: req.params.id, riderId: req.user.id, orderStatus: 'PLACED' },
+      data: { riderId: null },
+    })
+    if (result.count !== 1) throw httpError(409, 'Only newly assigned orders can be declined')
+    await tx.deliveryAssignment.updateMany({
+      where: { orderId: req.params.id, riderId: req.user.id, unassignedAt: null },
+      data: { unassignedAt: new Date() },
+    })
   })
-  if (result.count !== 1) throw httpError(409, 'Only newly assigned orders can be declined')
   await logAudit({
     req,
     user: req.user,
@@ -902,7 +948,7 @@ exports.completeDelivery = async (req, res) => {
       })
       return deliveredOrder
     })
-    return res.status(200).json({ order })
+    return res.status(200).json({ order: withoutDeliveryOtp(order) })
   } catch (error) {
     if (!Number.isInteger(error?.status) || error.status >= 500) {
       console.error(`Failed to complete delivery for order ${req.params.id}:`, error)
@@ -915,7 +961,7 @@ exports.reportDeliveryIssue = async (req, res) => {
   const issueReport = requiredString(req.body.issue || req.body.reason, 'issue')
   const result = await prisma.order.updateMany({
     where: { id: req.params.id, riderId: req.user.id, orderStatus: { notIn: ['DELIVERED', 'CANCELED'] } },
-    data: { issueReport },
+    data: { issueReport, issueReportedAt: new Date() },
   })
   if (!result.count) throw httpError(404, 'Active assigned order not found')
   await logAudit({

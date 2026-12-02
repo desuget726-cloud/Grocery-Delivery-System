@@ -1,3 +1,13 @@
+export function getCouponDiscount(coupon, subtotal) {
+  if (!coupon) return 0
+  const amount = coupon.discountType === 'PERCENTAGE'
+    ? subtotal * Number(coupon.value) / 100
+    : coupon.discountType === 'FIXED'
+      ? Number(coupon.value)
+      : 0
+  return Math.round(Math.min(subtotal, amount) * 100) / 100
+}
+
 export function getDeliveryFee(settings, subtotal, freeDelivery = false, zoneDeliveryFee) {
   if (!settings) return null
 

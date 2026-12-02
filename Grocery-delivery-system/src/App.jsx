@@ -117,14 +117,6 @@ function App() {
                     </ProtectedRoute>
                   }
                 />
-                <Route
-                  path="audit-logs"
-                  element={
-                    <ProtectedRoute allowedRoles={['customer', 'admin', 'delivery']}>
-                      <AuditLogs />
-                    </ProtectedRoute>
-                  }
-                />
               </Route>
 
               <Route
@@ -168,7 +160,6 @@ function App() {
                 <Route path="details/:orderId" element={<DeliveryDetails />} />
                 <Route path="orders/:orderId" element={<DeliveryDetails />} />
                 <Route path="history" element={<DeliveryHistory />} />
-                <Route path="audit-logs" element={<AuditLogs />} />
               </Route>
 
               <Route path="*" element={<NotFound />} />

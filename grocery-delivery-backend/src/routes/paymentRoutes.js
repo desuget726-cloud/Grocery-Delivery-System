@@ -10,6 +10,4 @@ router.use(authMiddleware)
 router.post('/chapa/initialize', roleMiddleware('CUSTOMER'), asyncHandler(controller.initializeChapa))
 router.get('/chapa/verify/:txRef', roleMiddleware('CUSTOMER', 'ADMIN'), asyncHandler(controller.verifyChapa))
 router.post('/chapa/verify', roleMiddleware('CUSTOMER', 'ADMIN'), asyncHandler(controller.verifyChapa))
-router.post('/cod/settle', roleMiddleware('ADMIN'), asyncHandler(controller.settleCod))
-
 module.exports = router

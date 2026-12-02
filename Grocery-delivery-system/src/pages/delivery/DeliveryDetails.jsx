@@ -292,7 +292,6 @@ function DeliveryDetails() {
     reportDeliveryIssue,
     toggleItemChecked,
   } = useDelivery()
-  const [otp, setOtp] = useState('')
   const [deliveryNote, setDeliveryNote] = useState('')
   const [cashCollected, setCashCollected] = useState(false)
   const [errorMessage, setErrorMessage] = useState('')
@@ -334,9 +333,18 @@ function DeliveryDetails() {
 
   const handleCompleteDelivery = async () => {
     setErrorMessage('')
+    const enteredOtp = window.prompt('Enter the 4-digit delivery PIN given verbally by the customer at the door:')
+    if (enteredOtp === null) return
+    const submittedOtp = enteredOtp.trim()
+    if (!/^\d{4}$/.test(submittedOtp)) {
+      const message = 'Enter the 4-digit PIN provided by the customer.'
+      setErrorMessage(message)
+      toast.error(message)
+      return
+    }
     try {
       await completeDelivery(order.id, {
-        otp,
+        otp: submittedOtp,
         note: deliveryNote,
         cashCollected: isCod ? cashCollected : true,
       })
@@ -452,9 +460,10 @@ function DeliveryDetails() {
             <a
               href={`tel:${order.customerPhone.replace(/\s/g, '')}`}
               aria-label={`Call ${order.customerName}`}
-              className="flex h-11 w-11 items-center justify-center rounded-full bg-[#0B4B8C]/10 text-[#0B4B8C]"
+              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[#0B4B8C]/10 px-3 text-sm font-bold text-[#0B4B8C]"
             >
               <Phone aria-hidden="true" size={19} />
+              Call Customer
             </a>
           </div>
           <div className="mt-4 flex items-start gap-2 text-sm text-slate-700">
@@ -599,21 +608,9 @@ function DeliveryDetails() {
           {order.status === 'Out for Delivery' && (
             <section className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm">
               <h2 className="font-extrabold text-slate-900">{t('customerOtpVerification')}</h2>
-              <label className="mt-4 block text-sm font-bold text-slate-700">
-                Customer OTP
-                <input
-                  inputMode="numeric"
-                  pattern="[0-9]{4}"
-                  maxLength={4}
-                  value={otp}
-                  onChange={(event) => {
-                    setOtp(event.target.value.replace(/\D/g, '').slice(0, 4))
-                    setErrorMessage('')
-                  }}
-                  placeholder="••••"
-                  className="mt-2 block h-12 w-full rounded-xl border border-slate-300 px-4 text-center text-lg font-extrabold tracking-[0.5em] outline-none focus:border-[#1E8E3E]"
-                />
-              </label>
+              <p className="mt-2 text-sm leading-6 text-slate-600">
+                At the door, ask the customer to tell you their 4-digit delivery PIN before completing the order.
+              </p>
 
               {isCod && (
                 <label className="mt-4 flex cursor-pointer items-start gap-3 rounded-xl bg-orange-50 p-4 text-sm font-semibold text-slate-700">
@@ -642,10 +639,11 @@ function DeliveryDetails() {
 
               <button
                 type="button"
+                disabled={!allItemsVerified || (isCod && !cashCollected)}
                 onClick={handleCompleteDelivery}
                 className="mt-4 flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#1E8E3E] px-4 py-3 font-bold text-white hover:bg-[#0E532B] disabled:cursor-not-allowed disabled:opacity-50"
               >
-                <CheckCircle2 aria-hidden="true" size={19} /> Verify OTP &amp; Complete Delivery
+                <CheckCircle2 aria-hidden="true" size={19} /> Mark Delivered / Complete Delivery
               </button>
             </section>
           )}

@@ -3,9 +3,13 @@ const crypto = require('crypto')
 const prisma = require('../config/prisma')
 const { logAudit } = require('../utils/auditLogger')
 const { httpError, requiredString } = require('../utils/http')
+const { couponDiscount, marketDateStart, validateCouponEligibility } = require('../utils/coupon')
 
 function couponData(body, partial) {
-  const fields = ['code', 'description', 'discountType', 'value', 'minOrder', 'usageLimit', 'expiryDate', 'isActive']
+  const fields = [
+    'code', 'description', 'discountType', 'value', 'minOrder', 'usageLimit',
+    'startDate', 'expiryDate', 'firstOrderOnly', 'isActive',
+  ]
   const data = {}
   for (const field of fields) {
     if (Object.prototype.hasOwnProperty.call(body, field)) data[field] = body[field]
@@ -21,31 +25,92 @@ function couponData(body, partial) {
     if (data[field] !== undefined && (!Number.isFinite(Number(data[field])) || Number(data[field]) < 0)) {
       throw httpError(400, `${field} must be a non-negative number`)
     }
+    if (data[field] !== undefined) data[field] = Number(data[field])
+  }
+  if (
+    data.discountType !== undefined &&
+    data.value !== undefined &&
+    data.discountType !== 'FREE_DELIVERY' &&
+    data.value <= 0
+  ) {
+    throw httpError(400, 'value must be greater than zero for percentage and fixed coupons')
+  }
+  if (data.discountType === 'PERCENTAGE' && data.value !== undefined && data.value > 100) {
+    throw httpError(400, 'Percentage coupon value cannot exceed 100')
   }
   if (data.usageLimit !== undefined && data.usageLimit !== null &&
       (!Number.isInteger(Number(data.usageLimit)) || Number(data.usageLimit) < 1)) {
     throw httpError(400, 'usageLimit must be a positive integer or null')
   }
   if (data.usageLimit !== undefined && data.usageLimit !== null) data.usageLimit = Number(data.usageLimit)
-  if (data.expiryDate !== undefined && data.expiryDate !== null) {
-    data.expiryDate = new Date(data.expiryDate)
-    if (Number.isNaN(data.expiryDate.getTime())) throw httpError(400, 'expiryDate must be a valid date')
+  for (const field of ['startDate', 'expiryDate']) {
+    if (data[field] === null && field === 'startDate') {
+      throw httpError(400, 'startDate is required')
+    }
+    if (data[field] !== undefined && data[field] !== null) {
+      const datePart = typeof data[field] === 'string' ? data[field].slice(0, 10) : ''
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(datePart)) throw httpError(400, `${field} must be a valid date`)
+      const date = new Date(`${datePart}T00:00:00.000Z`)
+      if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== datePart) {
+        throw httpError(400, `${field} must be a valid date`)
+      }
+      data[field] = date
+    }
+  }
+  if (data.firstOrderOnly !== undefined && typeof data.firstOrderOnly !== 'boolean') {
+    throw httpError(400, 'firstOrderOnly must be a boolean')
   }
   if (data.isActive !== undefined && typeof data.isActive !== 'boolean') throw httpError(400, 'isActive must be a boolean')
   return data
 }
 
 exports.listCoupons = async (req, res) => {
-  const where = req.user && req.user.role === 'ADMIN'
+  const today = marketDateStart(new Date())
+  const isAdmin = req.user && req.user.role === 'ADMIN'
+  const where = isAdmin
     ? undefined
-    : { isActive: true, OR: [{ expiryDate: null }, { expiryDate: { gt: new Date() } }] }
-  const coupons = await prisma.coupon.findMany({ where, orderBy: { code: 'asc' } })
-  return res.json({ coupons })
+    : {
+        isActive: true,
+        startDate: { lte: today },
+        OR: [{ expiryDate: null }, { expiryDate: { gte: today } }],
+      }
+  const [coupons, redemptionTotals] = await Promise.all([
+    prisma.coupon.findMany({ where, orderBy: { code: 'asc' } }),
+    isAdmin
+      ? prisma.couponRedemption.groupBy({
+          by: ['couponId'],
+          where: { order: { is: { orderStatus: { not: 'CANCELED' } } } },
+          _sum: { discountAmount: true },
+        })
+      : Promise.resolve([]),
+  ])
+  if (!isAdmin) return res.json({ coupons })
+  const discountByCouponId = new Map(
+    redemptionTotals.map(({ couponId, _sum }) => [
+      couponId,
+      Math.round(Number(_sum.discountAmount || 0) * 100) / 100,
+    ]),
+  )
+  const couponsWithTotals = coupons.map((coupon) => ({
+    ...coupon,
+    discountGiven: discountByCouponId.get(coupon.id) || 0,
+  }))
+  return res.json({ coupons: couponsWithTotals })
 }
 
 exports.createCoupon = async (req, res) => {
   try {
-    const coupon = await prisma.coupon.create({ data: couponData(req.body, false) })
+    const data = couponData(req.body, false)
+    if (data.discountType !== 'FREE_DELIVERY' && data.value <= 0) {
+      throw httpError(400, 'value must be greater than zero for percentage and fixed coupons')
+    }
+    if (data.discountType === 'PERCENTAGE' && data.value > 100) {
+      throw httpError(400, 'Percentage coupon value cannot exceed 100')
+    }
+    if (data.startDate && data.expiryDate && data.expiryDate < data.startDate) {
+      throw httpError(400, 'expiryDate must be on or after startDate')
+    }
+    const coupon = await prisma.coupon.create({ data })
     return res.status(201).json({ coupon })
   } catch (error) {
     if (error.code === 'P2002') throw httpError(409, 'A coupon with this code already exists')
@@ -57,6 +122,18 @@ exports.updateCoupon = async (req, res) => {
   const data = couponData(req.body, true)
   if (!Object.keys(data).length) throw httpError(400, 'Provide at least one coupon field to update')
   try {
+    const current = await prisma.coupon.findUnique({ where: { id: req.params.id } })
+    if (!current) throw httpError(404, 'Coupon not found')
+    const merged = { ...current, ...data }
+    if (merged.discountType !== 'FREE_DELIVERY' && Number(merged.value) <= 0) {
+      throw httpError(400, 'value must be greater than zero for percentage and fixed coupons')
+    }
+    if (merged.discountType === 'PERCENTAGE' && Number(merged.value) > 100) {
+      throw httpError(400, 'Percentage coupon value cannot exceed 100')
+    }
+    if (merged.expiryDate && merged.expiryDate < merged.startDate) {
+      throw httpError(400, 'expiryDate must be on or after startDate')
+    }
     const coupon = await prisma.coupon.update({ where: { id: req.params.id }, data })
     return res.json({ coupon })
   } catch (error) {
@@ -81,16 +158,8 @@ exports.validateCoupon = async (req, res) => {
   const subtotal = Number(req.body.subtotal)
   if (!Number.isFinite(subtotal) || subtotal < 0) throw httpError(400, 'subtotal must be a non-negative number')
   const coupon = await prisma.coupon.findUnique({ where: { code } })
-  if (!coupon || !coupon.isActive || (coupon.expiryDate && coupon.expiryDate <= new Date())) {
-    throw httpError(400, 'Coupon is invalid or expired')
-  }
-  if (coupon.usageLimit !== null && coupon.usedCount >= coupon.usageLimit) throw httpError(400, 'Coupon usage limit has been reached')
-  if (subtotal < Number(coupon.minOrder)) throw httpError(400, 'Order does not meet the coupon minimum')
-  const discount = coupon.discountType === 'PERCENTAGE'
-    ? Math.min(subtotal, subtotal * Number(coupon.value) / 100)
-    : coupon.discountType === 'FIXED'
-      ? Math.min(subtotal, Number(coupon.value))
-      : 0
+  await validateCouponEligibility(prisma, coupon, subtotal, req.user.id)
+  const discount = couponDiscount(coupon, subtotal)
   return res.json({ coupon, discount, freeDelivery: coupon.discountType === 'FREE_DELIVERY' })
 }
 
@@ -391,41 +460,6 @@ exports.chapaWebhook = async (req, res) => {
   const txRef = requiredString(body.tx_ref || body.data?.tx_ref, 'tx_ref')
   const result = await verifyChapaTransaction(req, txRef)
   return res.status(200).json({ received: true, ...result })
-}
-
-exports.settleCod = async (req, res) => {
-  const riderId = requiredString(req.body.riderId, 'riderId')
-  const amount = Number(req.body.amount)
-  if (!Number.isFinite(amount) || amount <= 0) throw httpError(400, 'amount must be greater than zero')
-  const settlement = await prisma.$transaction(async (tx) => {
-    const result = await tx.user.updateMany({
-      where: { id: riderId, role: 'DELIVERY', codCashHeld: { gte: amount } },
-      data: { codCashHeld: { decrement: amount } },
-    })
-    if (result.count !== 1) throw httpError(409, 'Rider not found or settlement exceeds held COD cash')
-    const rider = await tx.user.findUnique({
-      where: { id: riderId },
-      select: { id: true, fullName: true, codCashHeld: true },
-    })
-    await tx.notification.create({
-      data: {
-        title: 'COD cash settled',
-        message: `${amount.toFixed(2)} ETB cash was reconciled for ${rider.fullName}.`,
-        category: 'PAYMENT',
-        actionPath: '/admin/payments',
-      },
-    })
-    return rider
-  })
-  await logAudit({
-    req,
-    user: req.user,
-    action: 'SETTLE_COD',
-    entity: 'User',
-    entityId: settlement.id,
-    details: `Settled ${amount.toFixed(2)} ETB COD cash for ${settlement.fullName}.`,
-  })
-  return res.json({ rider: settlement, settledAmount: amount })
 }
 
 exports.listReviews = async (req, res) => {

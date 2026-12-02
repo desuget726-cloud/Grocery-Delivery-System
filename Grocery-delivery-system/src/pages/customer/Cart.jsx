@@ -6,7 +6,7 @@ import { useCart } from '../../context/CartContext.jsx'
 import { useStoreSettings } from '../../context/StoreSettingsContext.jsx'
 import { useToast } from '../../context/ToastContext.jsx'
 import { coupons as couponsApi, getApiErrorMessage } from '../../services/api.js'
-import { getDeliveryFee } from '../../utils/cartPricing.js'
+import { getCouponDiscount, getDeliveryFee } from '../../utils/cartPricing.js'
 import formatCurrency from '../../utils/formatCurrency.js'
 
 function Cart() {
@@ -17,11 +17,7 @@ function Cart() {
   const [promoError, setPromoError] = useState('')
   const [promoMessage, setPromoMessage] = useState('')
   const [isValidatingPromo, setIsValidatingPromo] = useState(false)
-  const discount = coupon?.discountType === 'PERCENTAGE'
-    ? Math.min(totalPrice, totalPrice * Number(coupon.value) / 100)
-    : coupon?.discountType === 'FIXED'
-      ? Math.min(totalPrice, Number(coupon.value))
-      : 0
+  const discount = getCouponDiscount(coupon, totalPrice)
   const deliveryFee = getDeliveryFee(
     storeSettings,
     totalPrice,
@@ -117,7 +113,7 @@ function Cart() {
 
           <form onSubmit={applyPromoCode} className="mt-5">
             <label htmlFor="promo-code" className="text-sm font-semibold text-slate-700">
-              Promo Code
+              Promo / Coupon Code
             </label>
             <div className="mt-2 flex gap-2">
               <input
@@ -174,7 +170,9 @@ function Cart() {
                 Discount{promoCode ? ` (${promoCode})` : ''}
               </dt>
               <dd className="font-medium text-[#1E8E3E]">
-                {discount > 0 ? `−${formatCurrency(discount)}` : formatCurrency(0)}
+                {discount > 0
+                  ? `−${formatCurrency(discount)}`
+                  : coupon?.discountType === 'FREE_DELIVERY' ? 'Free delivery' : formatCurrency(0)}
               </dd>
             </div>
             <div className="flex justify-between gap-3 text-slate-600">

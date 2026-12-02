@@ -9,6 +9,7 @@ import {
   MapPin,
   Package,
   PackageCheck,
+  Phone,
   Printer,
   ReceiptText,
   RotateCcw,
@@ -190,6 +191,7 @@ function ReceiptModal({ order, onClose }) {
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false)
   const toast = useToast()
   const { subtotal, discount, deliveryFee, total } = getOrderTotals(order)
+  const couponCode = order.couponCode
   const paymentMethod = order.paymentMethod || 'Not specified'
   const isCod = paymentLabel(paymentMethod) === 'COD'
   const paymentStatus = String(order.paymentStatus || '').toLowerCase()
@@ -446,9 +448,15 @@ function ReceiptModal({ order, onClose }) {
             <div className="flex justify-between gap-4 text-gray-600">
               <span>Subtotal</span><span>{formatETB(subtotal)}</span>
             </div>
-            {discount > 0 && (
+            {couponCode && (
+              <div className="flex justify-between gap-4 text-gray-600">
+                <span>Coupon code</span><span className="font-mono font-semibold">{couponCode}</span>
+              </div>
+            )}
+            {(discount > 0 || couponCode) && (
               <div className="flex justify-between gap-4 text-[#1E8E3E]">
-                <span>Discount</span><span>−{formatETB(discount)}</span>
+                <span>Discount{couponCode ? ` (${couponCode})` : ''}</span>
+                <span>{discount > 0 ? `−${formatETB(discount)}` : 'Free delivery'}</span>
               </div>
             )}
             <div className="flex justify-between gap-4 text-gray-600">
@@ -1006,7 +1014,9 @@ function MyOrders() {
               (sum, item) => sum + (Number(item.quantity) || 0),
               0,
             )
-            const riderName = order.rider?.fullName || order.riderName || order.deliveryRider || ''
+            const isActiveOrder = ['placed', 'confirmed', 'preparing', 'out for delivery'].includes(status)
+            const riderName = order.rider?.name || order.rider?.fullName || order.riderName || order.deliveryRider || ''
+            const riderPhone = String(order.rider?.phone || '')
 
             return (
               <article
@@ -1125,27 +1135,38 @@ function MyOrders() {
                           </span>
                         </p>
                         {riderName && (
-                          <p className="inline-flex items-center gap-2 rounded-full border border-blue-100 bg-white px-3 py-1.5 text-xs font-semibold text-[#0B4B8C]">
-                            <UserRound aria-hidden="true" size={14} />
-                            Rider: {riderName}
-                          </p>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="inline-flex items-center gap-2 rounded-full border border-blue-100 bg-white px-3 py-1.5 text-xs font-semibold text-[#0B4B8C]">
+                              <UserRound aria-hidden="true" size={14} />
+                              Rider: {riderName}
+                            </p>
+                            {riderPhone && (
+                              <a
+                                href={`tel:${riderPhone.replace(/[^\d+*#]/g, '')}`}
+                                className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-[#0B4B8C] px-3 py-2 text-xs font-bold text-white transition hover:bg-[#083766]"
+                              >
+                                <Phone aria-hidden="true" size={14} />
+                                Call Rider
+                              </a>
+                            )}
+                          </div>
                         )}
                       </section>
 
                       <section aria-label="Order security and actions" className="lg:col-span-3">
-                        {!['delivered', 'canceled'].includes(status) && (
+                        {isActiveOrder && (
                           <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-center">
                             <ShieldCheck aria-hidden="true" size={21} className="mx-auto text-[#1E8E3E]" />
-                            <p className="mt-2 text-[10px] font-extrabold tracking-[0.16em] text-[#0E532B]">
-                              YOUR DELIVERY OTP
-                            </p>
-                            <p className="mt-1 font-mono text-2xl font-extrabold tracking-[0.25em] text-[#0E532B]">
-                              {/^\d{4}$/.test(String(order.deliveryOtp || ''))
-                                ? String(order.deliveryOtp).split('').join(' ')
-                                : 'Unavailable'}
+                            <p className="mt-2 text-sm font-extrabold text-[#0E532B]">
+                              Delivery PIN:{' '}
+                              <span className="font-mono text-xl tracking-[0.2em]">
+                                {/^\d{4}$/.test(String(order.deliveryOtp || ''))
+                                  ? order.deliveryOtp
+                                  : 'Unavailable'}
+                              </span>
                             </p>
                             <p className="mt-1 text-xs leading-5 text-emerald-800">
-                              Share this PIN with your rider on arrival.
+                              Share this 4-digit code with your rider only after receiving your order.
                             </p>
                           </div>
                         )}

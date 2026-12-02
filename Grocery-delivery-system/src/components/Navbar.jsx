@@ -231,14 +231,16 @@ function Navbar() {
                       >
                         {t('myOrders')}
                       </Link>
-                      <Link
-                        role="menuitem"
-                        to="/audit-logs"
-                        onClick={() => setAccountMenuOpen(false)}
-                        className="block px-4 py-2.5 text-sm text-gray-700 hover:bg-emerald-50 hover:text-[#0E532B]"
-                      >
-                        Audit Logs
-                      </Link>
+                      {user.role === 'admin' && (
+                        <Link
+                          role="menuitem"
+                          to="/admin/audit-logs"
+                          onClick={() => setAccountMenuOpen(false)}
+                          className="block px-4 py-2.5 text-sm text-gray-700 hover:bg-emerald-50 hover:text-[#0E532B]"
+                        >
+                          Audit Logs
+                        </Link>
+                      )}
                       <Link
                         role="menuitem"
                         to="/wishlist"

@@ -232,12 +232,13 @@ export const delivery = {
       completedOrders: (data.completedOrders || []).map(normalizeOrder),
     }
   },
+  dailyReport: (date) => api.get('/delivery/daily-report', { params: { date } }),
+  submitDailySettlement: (data) => api.post('/delivery/daily-settlements', data),
   setAvailability: (isOnline) => api.patch('/delivery/availability', { isOnline }),
   advance: (id, status) => api.patch(`/delivery/orders/${id}/advance`, { status: normalizeOrderStatus(status) }),
   complete: (id, data) => api.post(`/delivery/orders/${id}/complete`, data),
   issue: (id, issue) => api.post(`/delivery/orders/${id}/issue`, { issue }),
   decline: (id) => api.patch(`/delivery/orders/${id}/decline`),
-  auditLogs: (params) => api.get('/delivery/audit-logs', { params }),
 }
 
 export const deliveryZones = {
@@ -263,6 +264,8 @@ export const deliveryStaff = {
   create: (data) => api.post('/admin/delivery-staff', data),
   update: (id, data) => api.put(`/admin/delivery-staff/${id}`, data),
   remove: (id) => api.delete(`/admin/delivery-staff/${id}`),
+  dailyReport: (id, date) => api.get(`/admin/delivery-staff/${id}/daily-report`, { params: { date } }),
+  confirmSettlement: (id) => api.post(`/admin/daily-settlements/${id}/confirm`),
 }
 
 export const adminApi = {
@@ -287,7 +290,6 @@ export const coupons = {
 export const payments = {
   initializeChapa: (orderId) => api.post('/payments/chapa/initialize', { orderId }),
   verifyChapa: (txRef) => api.get(`/payments/chapa/verify/${encodeURIComponent(txRef)}`),
-  settleCod: (data) => api.post('/payments/cod/settle', data),
   getAll: (params) => api.get('/payments', { params }),
 }
 

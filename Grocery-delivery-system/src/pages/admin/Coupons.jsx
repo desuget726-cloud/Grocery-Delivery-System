@@ -22,18 +22,37 @@ import { coupons as couponsApi, getApiErrorMessage } from '../../services/api.js
 import formatCurrency from '../../utils/formatCurrency.js'
 
 const localDateString = (date) => {
-  const year = date.getFullYear()
-  const month = String(date.getMonth() + 1).padStart(2, '0')
-  const day = String(date.getDate()).padStart(2, '0')
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Africa/Addis_Ababa',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(date)
+  const year = parts.find((part) => part.type === 'year')?.value
+  const month = parts.find((part) => part.type === 'month')?.value
+  const day = parts.find((part) => part.type === 'day')?.value
   return `${year}-${month}-${day}`
 }
 
 const dateOffset = (days) => {
-  const date = new Date()
-  date.setHours(12, 0, 0, 0)
-  date.setDate(date.getDate() + days)
+  const date = new Date(`${localDateString(new Date())}T12:00:00.000Z`)
+  date.setUTCDate(date.getUTCDate() + days)
   return localDateString(date)
 }
+
+const dateValue = (value) => value ? String(value).slice(0, 10) : ''
+const normalizeCoupon = (coupon) => ({
+  ...coupon,
+  discountType: coupon.discountType === 'FREE_DELIVERY' ? 'freeDelivery' : coupon.discountType.toLowerCase(),
+  discountValue: Number(coupon.value),
+  minimumOrder: Number(coupon.minOrder),
+  used: Number(coupon.usedCount),
+  active: coupon.isActive,
+  discountGiven: Number(coupon.discountGiven) || 0,
+  startDate: dateValue(coupon.startDate) || dateOffset(0),
+  expiryDate: dateValue(coupon.expiryDate),
+  firstOrderOnly: Boolean(coupon.firstOrderOnly),
+})
 
 const emptyCoupon = {
   code: '',
@@ -47,10 +66,11 @@ const emptyCoupon = {
   active: true,
   used: 0,
   discountGiven: 0,
+  firstOrderOnly: false,
 }
 
 const statusFor = (coupon, today = localDateString(new Date())) => {
-  if (coupon.expiryDate < today) return 'Expired'
+  if (coupon.expiryDate && coupon.expiryDate < today) return 'Expired'
   if (!coupon.active) return 'Paused'
   if (coupon.startDate > today) return 'Scheduled'
   return 'Active'
@@ -149,15 +169,7 @@ function Coupons() {
     couponsApi.getAll()
       .then(({ data }) => {
         if (!active) return
-        setCoupons((data.coupons || []).map((coupon) => ({
-          ...coupon,
-          discountType: coupon.discountType === 'FREE_DELIVERY' ? 'freeDelivery' : coupon.discountType.toLowerCase(),
-          discountValue: Number(coupon.value),
-          minimumOrder: Number(coupon.minOrder),
-          used: Number(coupon.usedCount),
-          active: coupon.isActive,
-          startDate: dateOffset(0),
-        })))
+        setCoupons((data.coupons || []).map(normalizeCoupon))
       })
       .catch((error) => toast.error(getApiErrorMessage(error, 'Could not load coupons.')))
     return () => {
@@ -271,7 +283,9 @@ function Coupons() {
       value: draft.discountType === 'freeDelivery' ? 0 : Number(draft.discountValue),
       minOrder: Number(draft.minimumOrder) || 0,
       usageLimit: Number(draft.usageLimit) || null,
+      startDate: draft.startDate,
       expiryDate: draft.expiryDate || null,
+      firstOrderOnly: Boolean(draft.firstOrderOnly),
       isActive: Boolean(draft.active),
     }
     let coupon
@@ -279,15 +293,10 @@ function Coupons() {
       const { data } = editingCoupon
         ? await couponsApi.update(editingCoupon.id, payload)
         : await couponsApi.create(payload)
-      coupon = {
+      coupon = normalizeCoupon({
         ...data.coupon,
-        discountType: data.coupon.discountType === 'FREE_DELIVERY' ? 'freeDelivery' : data.coupon.discountType.toLowerCase(),
-        discountValue: Number(data.coupon.value),
-        minimumOrder: Number(data.coupon.minOrder),
-        used: Number(data.coupon.usedCount),
-        active: data.coupon.isActive,
-        startDate: dateOffset(0),
-      }
+        discountGiven: data.coupon.discountGiven ?? editingCoupon?.discountGiven,
+      })
       setCoupons((current) => editingCoupon
         ? current.map((item) => item.id === editingCoupon.id ? coupon : item)
         : [coupon, ...current])
@@ -311,7 +320,7 @@ function Coupons() {
     try {
       const { data } = await couponsApi.update(coupon.id, { isActive: !coupon.active })
       setCoupons((current) => current.map((item) => item.id === coupon.id
-        ? { ...item, active: data.coupon.isActive }
+        ? { ...item, active: data.coupon.isActive, isActive: data.coupon.isActive }
         : item))
     } catch (error) {
       toast.error(getApiErrorMessage(error, 'Could not update this coupon.'))
@@ -624,12 +633,12 @@ function Coupons() {
               <label className="block text-sm font-medium text-slate-700">
                 {t('products.usageLimit')}
                 <input
-                  required
                   min="1"
                   step="1"
                   type="number"
                   value={draft.usageLimit}
                   onChange={(event) => setDraft((current) => ({ ...current, usageLimit: event.target.value }))}
+                  placeholder="Unlimited"
                   className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-[#1E8E3E]"
                 />
               </label>
@@ -669,6 +678,15 @@ function Coupons() {
                 placeholder={t('products.couponDescriptionPlaceholder')}
                 className="mt-1.5 w-full resize-y rounded-lg border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-[#1E8E3E]"
               />
+            </label>
+            <label className="inline-flex cursor-pointer items-center gap-2 text-sm font-medium text-slate-700">
+              <input
+                type="checkbox"
+                checked={Boolean(draft.firstOrderOnly)}
+                onChange={(event) => setDraft((current) => ({ ...current, firstOrderOnly: event.target.checked }))}
+                className="h-4 w-4 accent-[#1E8E3E]"
+              />
+              {t('products.firstOrderOnly')}
             </label>
             <label className="inline-flex cursor-pointer items-center gap-2 text-sm font-medium text-slate-700">
               <input

@@ -26,7 +26,7 @@ import { Modal } from '../../components/admin/AdminUI.jsx'
 import { useLanguage } from '../../context/LanguageContext.jsx'
 import { useDelivery } from '../../context/DeliveryContext.jsx'
 import { useToast } from '../../context/ToastContext.jsx'
-import { deliveryStaff as deliveryStaffApi, getApiErrorMessage, orders as ordersApi, payments as paymentsApi } from '../../services/api.js'
+import { deliveryStaff as deliveryStaffApi, getApiErrorMessage, orders as ordersApi } from '../../services/api.js'
 import { logAuditEvent } from '../../services/auditLog.js'
 import formatCurrency from '../../utils/formatCurrency.js'
 
@@ -365,9 +365,70 @@ function AssignOrderModal({ rider, orders, isAssigning, onClose, onAssign }) {
   )
 }
 
-function RiderDrawer({ rider, onClose, onSettleCod }) {
+function localDateValue(date = new Date()) {
+  const year = date.getFullYear()
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
+function RiderDrawer({ rider, onClose, onRefresh }) {
   const { t } = useLanguage()
+  const toast = useToast()
+  const [reportDate, setReportDate] = useState(() => localDateValue())
+  const [dailyReport, setDailyReport] = useState(null)
+  const [reportError, setReportError] = useState(null)
+  const [settling, setSettling] = useState(false)
+  const selectedDailyReport = dailyReport?.date === reportDate && dailyReport?.rider?.id === rider?.id
+    ? dailyReport
+    : null
+  const reportLoading = !selectedDailyReport && reportError?.date !== reportDate
+
+  useEffect(() => {
+    if (!rider) return undefined
+    let active = true
+    deliveryStaffApi.dailyReport(rider.id, reportDate)
+      .then(({ data }) => {
+        if (active) {
+          setDailyReport(data)
+          setReportError(null)
+        }
+      })
+      .catch((error) => {
+        if (active) {
+          const message = getApiErrorMessage(error, 'Could not load this rider daily report.')
+          setReportError({ date: reportDate, message })
+          toast.error(message)
+        }
+      })
+    return () => {
+      active = false
+    }
+  }, [reportDate, rider, toast])
+
   if (!rider) return null
+
+  const confirmSettlement = async (batch) => {
+    if (!batch || !window.confirm(`Confirm receipt of ${formatEtb(batch.codAmount)} from ${rider.name}?`)) return
+    setSettling(true)
+    try {
+      const { data } = await deliveryStaffApi.confirmSettlement(batch.id)
+      setDailyReport((current) => current?.date === reportDate && current?.rider?.id === rider.id
+        ? {
+            ...current,
+            settlements: current.settlements.map((item) => (
+              item.id === data.settlement.id ? { ...item, ...data.settlement } : item
+            )),
+          }
+        : current)
+      await onRefresh()
+      toast.success(`Cash handover confirmed for ${rider.name}.`)
+    } catch (error) {
+      toast.error(getApiErrorMessage(error, 'Unable to confirm this cash handover.'))
+    } finally {
+      setSettling(false)
+    }
+  }
 
   return (
     <div className="fixed inset-0 z-40">
@@ -456,14 +517,137 @@ function RiderDrawer({ rider, onClose, onSettleCod }) {
               </div>
               <p className="text-lg font-bold text-[#0E532B]">{formatEtb(rider.codHeld)}</p>
             </div>
-            <button
-              type="button"
-              disabled={rider.codHeld <= 0}
-              onClick={() => onSettleCod(rider)}
-              className="w-full rounded-xl border border-[#0B4B8C]/30 px-4 py-2.5 text-sm font-semibold text-[#0B4B8C] transition hover:bg-[#0B4B8C] hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {t('delivery.markCodSettled')}
-            </button>
+            <p className="text-xs text-gray-500">Outstanding cash-in-hand owed to the store. Confirm a submitted daily handover below when cash is physically received.</p>
+          </section>
+
+          <section className="mt-7 rounded-2xl border border-gray-100 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-[#0E532B]">Daily report & cash handover</h3>
+                <p className="mt-0.5 text-xs text-gray-500">Verify completed work and the rider's requested COD amount.</p>
+              </div>
+              <input
+                type="date"
+                value={reportDate}
+                max={localDateValue()}
+                onChange={(event) => setReportDate(event.target.value)}
+                aria-label="Daily report date"
+                className="rounded-lg border border-gray-200 px-3 py-2 text-sm"
+              />
+            </div>
+            {reportLoading ? (
+              <p role="status" className="py-5 text-sm text-gray-500">Loading daily report…</p>
+            ) : reportError?.date === reportDate ? (
+              <p role="alert" className="py-5 text-sm text-red-600">{reportError.message}</p>
+            ) : selectedDailyReport ? (
+              <>
+                <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3">
+                  {[
+                    ['Assigned', selectedDailyReport.totals.assigned],
+                    ['Delivered today', selectedDailyReport.totals.delivered],
+                    ['Failed / Issue', selectedDailyReport.totals.failedOrIssueReported],
+                    ['Canceled', selectedDailyReport.totals.canceled],
+                    ['COD collected', formatEtb(selectedDailyReport.totals.codCollected)],
+                    ['Online delivered', selectedDailyReport.totals.onlineDelivered],
+                  ].map(([label, value]) => (
+                    <div key={label} className="rounded-lg bg-gray-50 p-2.5">
+                      <p className="text-[11px] text-gray-500">{label}</p>
+                      <p className="mt-0.5 text-sm font-bold text-gray-800">{value}</p>
+                    </div>
+                  ))}
+                </div>
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-emerald-50 p-3">
+                  <div>
+                    <p className="text-xs font-semibold text-gray-700">Active / unsettled work</p>
+                    <p className="mt-1 text-xs text-gray-600">
+                      {selectedDailyReport.unsettled.deliveries} unsettled deliveries
+                    </p>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-xs text-gray-600">Unsettled COD to hand over</p>
+                    <p className="font-bold text-[#F04E00]">{formatEtb(selectedDailyReport.unsettled.codCollected)}</p>
+                  </div>
+                </div>
+                <h4 className="mt-5 text-sm font-bold text-gray-800">Settled / Submitted Handovers Today</h4>
+                {selectedDailyReport.settlements.length === 0 ? (
+                  <p className="mt-2 text-xs text-gray-500">No handovers have been submitted for this date.</p>
+                ) : (
+                  <div className="mt-2 space-y-2">
+                    {selectedDailyReport.settlements.map((batch) => (
+                      <article key={batch.id} className="rounded-lg border border-gray-200 p-3">
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div>
+                            <p className="text-sm font-bold text-gray-800">
+                              Batch {batch.batchNumber} · {batch.status} · {formatEtb(batch.codAmount)}
+                            </p>
+                            <p className="mt-1 text-[11px] text-gray-500">
+                              Submitted {new Date(batch.submittedAt).toLocaleString()}
+                              {batch.settledAt ? ` · Settled ${new Date(batch.settledAt).toLocaleString()}` : ''}
+                            </p>
+                            {batch.riderNote && <p className="mt-1 text-xs text-gray-600">Rider note: {batch.riderNote}</p>}
+                            {batch.status === 'SETTLED' && (
+                              <p className="mt-1 text-[11px] text-emerald-700">
+                                Received by {batch.settledBy?.fullName || 'Admin'}
+                              </p>
+                            )}
+                          </div>
+                          {batch.status === 'SUBMITTED' && (
+                            <button
+                              type="button"
+                              disabled={settling}
+                              onClick={() => confirmSettlement(batch)}
+                              className="rounded-lg bg-[#1E8E3E] px-3 py-2 text-xs font-bold text-white transition hover:bg-[#0E532B] disabled:cursor-wait disabled:opacity-60"
+                            >
+                              {settling ? 'Confirming…' : 'Confirm Cash Received / Mark Settled'}
+                            </button>
+                          )}
+                        </div>
+                        <details className="mt-3 border-t border-gray-100 pt-2">
+                          <summary className="cursor-pointer text-xs font-semibold text-[#0B4B8C]">
+                            View {batch.orders.length} batch order{batch.orders.length === 1 ? '' : 's'}
+                          </summary>
+                          <ul className="mt-2 divide-y divide-gray-100 text-xs">
+                            {batch.orders.map((order) => (
+                              <li key={order.id} className="flex flex-wrap justify-between gap-2 py-2">
+                                <span className="font-semibold text-[#0B4B8C]">{order.orderCode}</span>
+                                <span>{order.customerName} · {order.paymentMethod}</span>
+                                <span>{formatEtb(order.amount)}</span>
+                              </li>
+                            ))}
+                            {batch.orders.length === 0 && <li className="py-2 text-gray-500">No order details available.</li>}
+                          </ul>
+                        </details>
+                      </article>
+                    ))}
+                  </div>
+                )}
+                <h4 className="mt-5 text-sm font-bold text-gray-800">Active / Unsettled Work</h4>
+                <div className="mt-4 max-h-64 overflow-auto rounded-lg border border-gray-100">
+                  <table className="w-full min-w-[560px] text-left text-xs">
+                    <thead className="sticky top-0 bg-gray-50 text-gray-500">
+                      <tr>
+                        {['Order', 'Customer', 'Zone', 'Payment', 'Amount', 'Status'].map((heading) => <th key={heading} className="px-2.5 py-2">{heading}</th>)}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-100">
+                      {selectedDailyReport.orders.map((order) => (
+                        <tr key={order.id}>
+                          <td className="px-2.5 py-2 font-semibold text-[#0B4B8C]">{order.orderCode}</td>
+                          <td className="px-2.5 py-2">{order.customerName}</td>
+                          <td className="px-2.5 py-2">{order.zone}</td>
+                          <td className="px-2.5 py-2">{order.paymentMethod}</td>
+                          <td className="px-2.5 py-2">{formatEtb(order.amount)}</td>
+                          <td className="px-2.5 py-2">{order.status === 'ISSUE_REPORTED' ? 'Issue reported' : order.status}</td>
+                        </tr>
+                      ))}
+                      {selectedDailyReport.orders.length === 0 && <tr><td colSpan="6" className="px-3 py-6 text-center text-gray-500">No unsettled orders or unsubmitted attempts for this date.</td></tr>}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            ) : (
+              <p className="py-5 text-sm text-gray-500">Daily report unavailable.</p>
+            )}
           </section>
 
           <section className="mt-7">
@@ -750,16 +934,6 @@ function DeliveryStaff() {
       toast.error(getApiErrorMessage(error, 'Unable to assign this order.'))
     } finally {
       setIsAssigningOrder(false)
-    }
-  }
-
-  const settleCod = async (rider) => {
-    try {
-      await paymentsApi.settleCod({ riderId: rider.id, amount: rider.codHeld })
-      await refreshFleet()
-      toast.success(`COD payment settled for ${rider.name}.`)
-    } catch (error) {
-      toast.error(getApiErrorMessage(error, 'Unable to settle COD cash.'))
     }
   }
 
@@ -1141,7 +1315,7 @@ function DeliveryStaff() {
       <RiderDrawer
         rider={selectedRider}
         onClose={() => setSelectedRiderId(null)}
-        onSettleCod={settleCod}
+        onRefresh={refreshFleet}
       />
     </div>
   )

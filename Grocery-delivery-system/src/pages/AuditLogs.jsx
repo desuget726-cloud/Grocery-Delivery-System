@@ -24,7 +24,7 @@ import {
 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { useAuth } from '../context/AuthContext.jsx'
-import { adminApi, delivery as deliveryApi } from '../services/api.js'
+import { adminApi } from '../services/api.js'
 import { readAuditLogs } from '../services/auditLog.js'
 
 const pageSizes = [10, 25, 50]
@@ -268,8 +268,7 @@ function AuditLogs() {
       setLoading(true)
       setLoadError('')
       try {
-        const auditLogsApi = user?.role === 'delivery' ? deliveryApi : adminApi
-        const { data } = await auditLogsApi.auditLogs(requestParams)
+        const { data } = await adminApi.auditLogs(requestParams)
         if (!active) return
         const nextLogs = (data.logs || []).map(normalizeLog)
         setLogs(nextLogs)
@@ -335,12 +334,11 @@ function AuditLogs() {
     try {
       let exportEntries
       if (source === 'server') {
-        const auditLogsApi = user?.role === 'delivery' ? deliveryApi : adminApi
-        const firstResponse = await auditLogsApi.auditLogs({ ...requestParams, page: 1, limit: 100 })
+        const firstResponse = await adminApi.auditLogs({ ...requestParams, page: 1, limit: 100 })
         exportEntries = (firstResponse.data.logs || []).map(normalizeLog)
         const pages = Number(firstResponse.data.pagination?.totalPages || 1)
         for (let currentPage = 2; currentPage <= pages; currentPage += 1) {
-          const { data } = await auditLogsApi.auditLogs({ ...requestParams, page: currentPage, limit: 100 })
+          const { data } = await adminApi.auditLogs({ ...requestParams, page: currentPage, limit: 100 })
           exportEntries.push(...(data.logs || []).map(normalizeLog))
         }
       } else {

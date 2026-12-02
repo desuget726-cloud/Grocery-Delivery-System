@@ -15,12 +15,12 @@ import {
   Search,
   Smartphone,
 } from 'lucide-react'
+import { Link } from 'react-router-dom'
 import logo from '../../assets/logo.png'
 import { Modal } from '../../components/admin/AdminUI.jsx'
 import { useLanguage } from '../../context/LanguageContext.jsx'
 import { useToast } from '../../context/ToastContext.jsx'
-import { logAuditEvent } from '../../services/auditLog.js'
-import { getApiErrorMessage, orders as ordersApi, payments as paymentsApi } from '../../services/api.js'
+import { getApiErrorMessage, orders as ordersApi } from '../../services/api.js'
 import formatCurrency from '../../utils/formatCurrency.js'
 
 
@@ -186,29 +186,6 @@ function Payments() {
       : selectedReceipt?.status === 'Refunded'
         ? 'Total Refunded'
         : 'Total Due'
-
-  const markSettled = async (transaction) => {
-    if (!transaction.riderId) {
-      toast.error('This COD transaction is not associated with a delivery rider.')
-      return
-    }
-    try {
-      await paymentsApi.settleCod({ riderId: transaction.riderId, amount: transaction.amount })
-    } catch (error) {
-      toast.error(getApiErrorMessage(error, 'Could not settle this COD transaction.'))
-      return
-    }
-    setTransactions((current) => current.map((item) =>
-      item.id === transaction.id ? { ...item, status: 'Completed', settledAt: new Date().toISOString() } : item,
-    ))
-    logAuditEvent({
-      action: 'Settled cash payment',
-      category: 'Administration',
-      resource: transaction.id,
-      details: `Order ${transaction.orderId}`,
-    })
-    toast.success(`COD payment for ${transaction.orderId} settled.`)
-  }
 
   const refundTransaction = (transaction) => {
     if (
@@ -481,14 +458,13 @@ function Payments() {
                     </td>
                     <td className="px-4 py-4">
                       <div className="flex items-center justify-end gap-2">
-                        {transaction.status === 'Pending' && (
-                          <button
-                            type="button"
-                            onClick={() => markSettled(transaction)}
+                        {transaction.status === 'Pending' && transaction.method === 'Cash on Delivery' && (
+                          <Link
+                            to="/admin/delivery-staff"
                             className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#1E8E3E] px-2.5 text-xs font-semibold text-white transition hover:bg-[#0E532B]"
                           >
-                            <Check size={13} /> {t('transactions.markSettled')}
-                          </button>
+                            <Check size={13} /> Rider handovers
+                          </Link>
                         )}
                         <button
                           type="button"
