@@ -17,7 +17,7 @@ import {
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../../context/AuthContext.jsx'
-import { useStoreSettings } from '../../context/StoreSettingsContext.jsx'
+import { useDelivery } from '../../context/DeliveryContext.jsx'
 import { useToast } from '../../context/ToastContext.jsx'
 import { logAuditEvent } from '../../services/auditLog.js'
 import { useWishlist } from '../../context/WishlistContext.jsx'
@@ -62,7 +62,7 @@ function Profile() {
     setDefaultAddress: saveDefaultAddress,
     deleteAddress: removeAddress,
   } = useAuth()
-  const storeSettings = useStoreSettings()
+  const { deliveryZones } = useDelivery()
   const toast = useToast()
   const { wishlistCount } = useWishlist()
   const photoInputRef = useRef(null)
@@ -88,10 +88,7 @@ function Profile() {
     confirm: false,
   })
   const [ordersCount, setOrdersCount] = useState(null)
-  const deliveryZones = (storeSettings?.zones || [])
-    .filter((zone) => typeof zone === 'string' || (zone && zone.active !== false))
-    .map((zone) => typeof zone === 'string' ? zone : zone.name)
-    .filter(Boolean)
+  const deliveryZoneNames = deliveryZones.map((zone) => zone.name)
   const displayName = profile.fullName.trim() || 'Guest Shopper'
   const displayEmail = profile.email || 'Add an email address'
   const displayPhone = profile.phone || 'Add a phone number'
@@ -544,7 +541,7 @@ function Profile() {
                     className="mt-2 w-full rounded-xl border border-slate-200 bg-white px-3 py-3 text-sm outline-none focus:border-[#1E8E3E] focus:ring-4 focus:ring-[#1E8E3E]/10"
                   >
                     <option value="" disabled>Select your zone</option>
-                    {deliveryZones.map((zone) => <option key={zone}>{zone}</option>)}
+                    {deliveryZoneNames.map((zone) => <option key={zone}>{zone}</option>)}
                   </select>
                 </label>
                 <label className="text-sm font-semibold text-slate-700 sm:col-span-2">

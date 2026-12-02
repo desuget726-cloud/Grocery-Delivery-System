@@ -3,15 +3,18 @@ const prisma = require('../config/prisma')
 const { logAudit } = require('../utils/auditLogger')
 const { httpError, positiveInteger, requiredString } = require('../utils/http')
 
-const orderStatusValues = ['PLACED', 'CONFIRMED', 'PACKED', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELED']
+const orderStatusValues = ['PLACED', 'CONFIRMED', 'PREPARING', 'PACKED', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELED']
 const orderStatusAliases = {
   PENDING: 'PLACED',
   CONFIRM: 'CONFIRMED',
-  PREPARING: 'PACKED',
   ON_THE_WAY: 'OUT_FOR_DELIVERY',
   ACCEPTED: 'CONFIRMED',
-  PICKED_UP: 'PACKED',
+  PICKED_UP: 'PREPARING',
   CANCELLED: 'CANCELED',
+}
+const codMaxOrderTotal = Number(process.env.COD_MAX_ORDER_TOTAL || 5000)
+if (!Number.isFinite(codMaxOrderTotal) || codMaxOrderTotal < 0) {
+  throw new Error('COD_MAX_ORDER_TOTAL must be a non-negative number')
 }
 
 function normalizeOrderStatus(value) {
@@ -114,6 +117,10 @@ exports.createOrder = async (req, res) => {
     const settings = await tx.storeSetting.findFirst()
     if (!settings) throw httpError(503, 'Store settings have not been initialized')
     if (!settings.isStoreOpen) throw httpError(409, 'The store is currently closed')
+    const zone = await tx.deliveryZone.findFirst({
+      where: { name: deliveryZone, isActive: true },
+    })
+    if (!zone) throw httpError(400, 'The selected delivery zone is unavailable')
 
     const itemRecords = []
     let subtotal = 0
@@ -145,12 +152,12 @@ exports.createOrder = async (req, res) => {
     const couponCode = req.body.couponCode || req.body.promoCode
     const couponResult = await applyCoupon(tx, couponCode, subtotal)
     const threshold = Number(settings.freeDeliveryThreshold)
-    const standardFee = Number(settings.standardFee)
-    const expressFee = Number(settings.expressFee)
-    const isExpress = String(req.body.deliveryType || '').toLowerCase() === 'express'
-    const deliveryFee = couponResult.freeDelivery || subtotal >= threshold ? 0 : isExpress ? expressFee : standardFee
+    const deliveryFee = couponResult.freeDelivery || subtotal >= threshold ? 0 : Number(zone.deliveryFee)
     const discount = couponResult.discount
     const total = Math.max(0, subtotal - discount + deliveryFee)
+    if (method === 'COD' && total > codMaxOrderTotal) {
+      throw httpError(400, `Orders over ${codMaxOrderTotal.toLocaleString('en-US')} ETB require online payment via Chapa`)
+    }
     const code = orderCode()
     const txRef = method === 'CHAPA' ? `GDS-${code}-${Date.now()}` : null
     const created = await tx.order.create({
@@ -162,12 +169,12 @@ exports.createOrder = async (req, res) => {
         deliveryFee: deliveryFee.toFixed(2),
         total: total.toFixed(2),
         couponCode: couponResult.coupon ? couponResult.coupon.code : null,
-        deliveryZone,
+        deliveryZone: zone.name,
         deliveryStreet,
         customerPhone,
         timeSlot,
         paymentMethod: method,
-        paymentStatus: method === 'COD' ? 'PENDING_COD' : 'PENDING',
+        paymentStatus: 'PENDING',
         orderStatus: 'PLACED',
         deliveryOtp: deliveryOtp(),
         items: { create: itemRecords },
@@ -225,7 +232,7 @@ exports.cancelOrder = async (req, res) => {
       include: { items: true, transactions: true },
     })
     if (!existing) throw httpError(404, 'Order not found')
-    if (!['PLACED', 'CONFIRMED'].includes(existing.orderStatus)) {
+    if (!['PLACED', 'CONFIRMED', 'PREPARING', 'PACKED'].includes(existing.orderStatus)) {
       throw httpError(409, 'This order can no longer be canceled')
     }
     if (existing.paymentStatus === 'PAID') {
@@ -236,7 +243,11 @@ exports.cancelOrder = async (req, res) => {
       throw httpError(409, 'A Chapa payment is in progress; verify or resolve it before canceling')
     }
     const updated = await tx.order.updateMany({
-      where: { id: existing.id, orderStatus: { in: ['PLACED', 'CONFIRMED'] } },
+      where: {
+        id: existing.id,
+        orderStatus: { in: ['PLACED', 'CONFIRMED', 'PREPARING', 'PACKED'] },
+        paymentStatus: { not: 'PAID' },
+      },
       data: { orderStatus: 'CANCELED', paymentStatus: 'FAILED' },
     })
     if (updated.count !== 1) throw httpError(409, 'Order status changed; refresh and try again')
@@ -278,7 +289,7 @@ exports.listOrders = async (req, res) => {
   const where = {}
   if (req.query.status) {
     where.orderStatus = String(req.query.status).toUpperCase()
-    if (!['PLACED', 'CONFIRMED', 'PACKED', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELED'].includes(where.orderStatus)) {
+    if (!['PLACED', 'CONFIRMED', 'PREPARING', 'PACKED', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELED'].includes(where.orderStatus)) {
       throw httpError(400, 'Invalid order status')
     }
   }
@@ -305,23 +316,77 @@ exports.listOrders = async (req, res) => {
 exports.updateOrderStatus = async (req, res) => {
   const body = req.body || {}
   const orderStatus = normalizeOrderStatus(body.status ?? body.orderStatus)
-  const existing = await prisma.order.findUnique({ where: { id: req.params.id }, select: { orderStatus: true, riderId: true } })
-  if (!existing) throw httpError(404, 'Order not found')
-  if (orderStatus === 'OUT_FOR_DELIVERY') {
-    if (!existing.riderId) throw httpError(409, 'Assign a rider before moving this order out for delivery')
-  }
-  const changed = await prisma.order.updateMany({
-    where: { id: req.params.id, orderStatus: existing.orderStatus },
-    data: { orderStatus },
-  })
-  if (!changed.count) throw httpError(409, 'Order status changed; refresh and try again')
-  const order = await prisma.order.findUnique({
-    where: { id: req.params.id },
-    include: {
-      items: true,
-      customer: { select: { id: true, fullName: true, email: true } },
-      rider: { select: { id: true, fullName: true, phone: true } },
-    },
+  const { existing, order } = await prisma.$transaction(async (tx) => {
+    const current = await tx.order.findUnique({
+      where: { id: req.params.id },
+      include: { items: true, transactions: true },
+    })
+    if (!current) throw httpError(404, 'Order not found')
+    if (current.orderStatus === orderStatus) throw httpError(409, 'Order is already in this status')
+    const transitions = {
+      PLACED: ['CONFIRMED', 'CANCELED'],
+      CONFIRMED: ['PREPARING', 'CANCELED'],
+      PREPARING: ['OUT_FOR_DELIVERY', 'CANCELED'],
+      PACKED: ['OUT_FOR_DELIVERY', 'CANCELED'],
+      OUT_FOR_DELIVERY: ['DELIVERED', 'CANCELED'],
+    }
+    if (!(transitions[current.orderStatus] || []).includes(orderStatus)) {
+      throw httpError(409, `Cannot change an order from ${current.orderStatus} to ${orderStatus}`)
+    }
+    if (orderStatus === 'OUT_FOR_DELIVERY' && !current.riderId) {
+      throw httpError(409, 'Assign a rider before moving this order out for delivery')
+    }
+    if (orderStatus === 'DELIVERED' && current.paymentMethod === 'COD' && current.paymentStatus !== 'PAID') {
+      throw httpError(409, 'Collect the COD cash before marking this order delivered')
+    }
+    if (orderStatus === 'CANCELED' && current.paymentStatus === 'PAID') {
+      throw httpError(409, 'Paid orders require payment refund processing before cancellation')
+    }
+    if (orderStatus === 'CANCELED' && current.transactions.some((transaction) =>
+      transaction.method === 'CHAPA' && transaction.txRef && transaction.status === 'PENDING')) {
+      throw httpError(409, 'A Chapa payment is in progress; verify or resolve it before canceling')
+    }
+    const now = new Date()
+    const changed = await tx.order.updateMany({
+      where: {
+        id: current.id,
+        orderStatus: current.orderStatus,
+        ...(orderStatus === 'CANCELED' ? { paymentStatus: { not: 'PAID' } } : {}),
+      },
+      data: {
+        orderStatus,
+        ...(orderStatus === 'DELIVERED' ? { deliveredAt: now } : {}),
+        ...(orderStatus === 'CANCELED' ? { paymentStatus: 'FAILED' } : {}),
+      },
+    })
+    if (!changed.count) throw httpError(409, 'Order status changed; refresh and try again')
+    if (orderStatus === 'CANCELED') {
+      for (const item of current.items) {
+        await tx.product.update({
+          where: { id: item.productId },
+          data: { stock: { increment: item.qty } },
+        })
+      }
+      await tx.transaction.updateMany({
+        where: { orderId: current.id, status: { in: ['PENDING', 'PENDING_COD'] } },
+        data: { status: 'FAILED' },
+      })
+      if (current.couponCode) {
+        await tx.coupon.updateMany({
+          where: { code: current.couponCode, usedCount: { gt: 0 } },
+          data: { usedCount: { decrement: 1 } },
+        })
+      }
+    }
+    const updatedOrder = await tx.order.findUnique({
+      where: { id: current.id },
+      include: {
+        items: true,
+        customer: { select: { id: true, fullName: true, email: true } },
+        rider: { select: { id: true, fullName: true, phone: true } },
+      },
+    })
+    return { existing: current, order: updatedOrder }
   })
   await logAudit({
     req,
@@ -330,6 +395,75 @@ exports.updateOrderStatus = async (req, res) => {
     entity: 'Order',
     entityId: order.id,
     details: `Changed order ${order.orderCode} status from ${existing.orderStatus} to ${orderStatus}.`,
+  })
+  return res.json({ order })
+}
+
+exports.collectCodCash = async (req, res) => {
+  const order = await prisma.$transaction(async (tx) => {
+    const existing = await tx.order.findUnique({
+      where: { id: req.params.id },
+      select: { id: true, orderCode: true, paymentMethod: true, paymentStatus: true, orderStatus: true, total: true, riderId: true },
+    })
+    if (!existing) throw httpError(404, 'Order not found')
+    if (existing.paymentMethod !== 'COD') throw httpError(409, 'Only COD orders can be settled with cash')
+    if (existing.orderStatus !== 'OUT_FOR_DELIVERY') {
+      throw httpError(409, 'COD cash can only be collected for an order out for delivery')
+    }
+    if (!['PENDING', 'PENDING_COD'].includes(existing.paymentStatus)) {
+      throw httpError(409, 'COD payment is no longer pending')
+    }
+    const paidAt = new Date()
+    const changed = await tx.order.updateMany({
+      where: {
+        id: existing.id,
+        paymentMethod: 'COD',
+        paymentStatus: { in: ['PENDING', 'PENDING_COD'] },
+        orderStatus: 'OUT_FOR_DELIVERY',
+      },
+      data: { paymentStatus: 'PAID', orderStatus: 'DELIVERED', deliveredAt: paidAt, paidAt },
+    })
+    if (changed.count !== 1) throw httpError(409, 'Order status changed; refresh and try again')
+    const settled = await tx.transaction.updateMany({
+      where: { orderId: existing.id, method: 'COD', status: 'PENDING_COD' },
+      data: { status: 'PAID' },
+    })
+    if (settled.count !== 1) throw httpError(409, 'COD payment record is missing or already settled')
+    if (existing.riderId) {
+      await tx.user.update({
+        where: { id: existing.riderId },
+        data: { codCashHeld: { increment: existing.total } },
+      })
+    }
+    await tx.notification.create({
+      data: {
+        title: 'COD cash collected',
+        message: `${existing.orderCode} was delivered and ${Number(existing.total).toFixed(2)} ETB cash was collected.`,
+        category: 'PAYMENT',
+        actionPath: '/admin/orders',
+      },
+    })
+    const updatedOrder = await tx.order.findUnique({
+      where: { id: existing.id },
+      include: {
+        items: true,
+        customer: { select: { id: true, fullName: true, email: true, phone: true } },
+        rider: { select: { id: true, fullName: true, phone: true } },
+        transactions: true,
+      },
+    })
+    if (!updatedOrder) throw httpError(500, 'Settled order could not be loaded')
+    await logAudit({
+      req,
+      user: req.user,
+      action: 'COLLECT_COD_CASH',
+      entity: 'Order',
+      entityId: updatedOrder.id,
+      details: `Collected ${Number(existing.total).toFixed(2)} ETB COD cash and delivered order ${existing.orderCode}.`,
+      client: tx,
+      throwOnError: true,
+    })
+    return updatedOrder
   })
   return res.json({ order })
 }
@@ -347,7 +481,7 @@ exports.assignRider = async (req, res) => {
   if (riderId && !rider) throw httpError(404, 'Active delivery staff member not found')
   const existing = await prisma.order.findUnique({ where: { id: req.params.id }, select: { orderStatus: true } })
   if (!existing) throw httpError(404, 'Order not found')
-  const assignableStatuses = ['PLACED', 'CONFIRMED', 'PACKED', 'OUT_FOR_DELIVERY', 'DELIVERED']
+  const assignableStatuses = ['PLACED', 'CONFIRMED', 'PREPARING', 'PACKED', 'OUT_FOR_DELIVERY', 'DELIVERED']
   if (!assignableStatuses.includes(existing.orderStatus)) {
     throw httpError(409, 'Only active or delivered orders can be assigned to a delivery rider')
   }
@@ -525,7 +659,7 @@ exports.advanceDelivery = async (req, res) => {
     : requestedStatus == null
       ? ''
       : normalizeOrderStatus(requestedStatus)
-  const transitions = { PLACED: 'CONFIRMED', CONFIRMED: 'PACKED', PACKED: 'OUT_FOR_DELIVERY' }
+  const transitions = { PLACED: 'CONFIRMED', CONFIRMED: 'PREPARING', PREPARING: 'OUT_FOR_DELIVERY', PACKED: 'OUT_FOR_DELIVERY' }
   const requested = nextStatus || undefined
   const order = await prisma.order.findFirst({ where: { id: req.params.id, riderId: req.user.id } })
   if (!order) throw httpError(404, 'Assigned order not found')
@@ -603,12 +737,17 @@ exports.completeDelivery = async (req, res) => {
       if (existing.paymentMethod === 'COD' && body.cashCollected !== true) {
         throw httpError(400, 'Confirm that the COD cash was collected')
       }
+      if (existing.paymentMethod === 'COD' && !['PENDING', 'PENDING_COD'].includes(existing.paymentStatus)) {
+        throw httpError(409, 'COD payment is no longer pending')
+      }
+      const paidAt = existing.paymentMethod === 'COD' ? new Date() : undefined
       const changed = await tx.order.updateMany({
         where: { id: existing.id, riderId: req.user.id, orderStatus: 'OUT_FOR_DELIVERY', deliveryOtp: otp },
         data: {
           orderStatus: 'DELIVERED',
           deliveredAt: new Date(),
           paymentStatus: existing.paymentMethod === 'COD' ? 'PAID' : existing.paymentStatus,
+          ...(paidAt ? { paidAt } : {}),
           deliveryNote: typeof body.note === 'string' ? body.note.trim() : existing.deliveryNote,
         },
       })

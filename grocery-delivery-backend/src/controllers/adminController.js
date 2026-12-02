@@ -5,11 +5,11 @@ exports.dashboard = async (req, res) => {
   const recentProductWindow = new Date()
   recentProductWindow.setUTCHours(0, 0, 0, 0)
   recentProductWindow.setUTCDate(recentProductWindow.getUTCDate() - 6)
-  const [customers, deliveryStaff, orders, pendingOrders, stockCandidates, paidRevenue, recentOrders, recentTransactions, topSellingItems, orderStatuses] = await Promise.all([
+  const [customers, deliveryStaff, orders, pendingOrders, stockCandidates, paidRevenue, recentOrders, recentTransactions, topSellingItems, orderStatuses, codCashPending, codCashCollected] = await Promise.all([
     prisma.user.count({ where: { role: 'CUSTOMER' } }),
     prisma.user.count({ where: { role: 'DELIVERY', status: 'ACTIVE' } }),
     prisma.order.count(),
-    prisma.order.count({ where: { orderStatus: { in: ['PLACED', 'CONFIRMED', 'PACKED', 'OUT_FOR_DELIVERY'] } } }),
+    prisma.order.count({ where: { orderStatus: { in: ['PLACED', 'CONFIRMED', 'PREPARING', 'PACKED', 'OUT_FOR_DELIVERY'] } } }),
     prisma.product.findMany({ where: { isActive: true }, select: { stock: true, lowStockThreshold: true } }),
     prisma.transaction.aggregate({ where: { status: 'PAID' }, _sum: { amount: true } }),
     prisma.order.findMany({
@@ -38,6 +38,18 @@ exports.dashboard = async (req, res) => {
       take: 8,
     }),
     prisma.order.groupBy({ by: ['orderStatus'], _count: { _all: true } }),
+    prisma.order.aggregate({
+      where: {
+        paymentMethod: 'COD',
+        paymentStatus: { not: 'PAID' },
+        orderStatus: { notIn: ['DELIVERED', 'CANCELED'] },
+      },
+      _sum: { total: true },
+    }),
+    prisma.order.aggregate({
+      where: { paymentMethod: 'COD', paymentStatus: 'PAID', orderStatus: 'DELIVERED' },
+      _sum: { total: true },
+    }),
   ])
   const products = topSellingItems.length
     ? await prisma.product.findMany({
@@ -64,6 +76,10 @@ exports.dashboard = async (req, res) => {
     orderStatusCounts: Object.fromEntries(
       orderStatuses.map(({ orderStatus, _count }) => [orderStatus, _count._all]),
     ),
+    codReconciliation: {
+      pendingCollection: Number(codCashPending._sum.total || 0),
+      collected: Number(codCashCollected._sum.total || 0),
+    },
   })
 }
 
@@ -114,7 +130,7 @@ exports.weeklyRevenue = async (req, res) => {
       const bucket = values.get(bucketKey(order.createdAt))
       if (!bucket) continue
       bucket.orders += 1
-      if (['PLACED', 'CONFIRMED', 'PACKED', 'OUT_FOR_DELIVERY'].includes(order.orderStatus)) {
+      if (['PLACED', 'CONFIRMED', 'PREPARING', 'PACKED', 'OUT_FOR_DELIVERY'].includes(order.orderStatus)) {
         bucket.pendingOrders += 1
       }
     }
@@ -169,7 +185,7 @@ exports.weeklyRevenue = async (req, res) => {
     const day = values.get(order.createdAt.toISOString().slice(0, 10))
     if (day) {
       day.orders += 1
-      if (['PLACED', 'CONFIRMED', 'PACKED', 'OUT_FOR_DELIVERY'].includes(order.orderStatus)) {
+      if (['PLACED', 'CONFIRMED', 'PREPARING', 'PACKED', 'OUT_FOR_DELIVERY'].includes(order.orderStatus)) {
         day.pendingOrders += 1
       }
     }
@@ -293,7 +309,7 @@ exports.auditLogs = async (req, res) => {
     })
   }
   const where = filters.length ? { AND: [baseWhere, ...filters] } : baseWhere
-  const catalogOrderEntities = ['Order', 'Product', 'Inventory', 'Category', 'StoreSetting', 'Coupon']
+  const catalogOrderEntities = ['Order', 'Product', 'Inventory', 'Category', 'StoreSetting', 'DeliveryZone', 'Coupon']
   const [total, logs, authCount, adminStaffCount, catalogOrderCount, summaryTotal] = await Promise.all([
     prisma.auditLog.count({ where }),
     prisma.auditLog.findMany({

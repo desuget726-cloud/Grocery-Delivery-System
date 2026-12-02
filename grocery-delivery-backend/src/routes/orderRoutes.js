@@ -13,6 +13,7 @@ router.post('/:id/pay-chapa', roleMiddleware('CUSTOMER'), asyncHandler(commerce.
 router.patch('/:id/cancel', roleMiddleware('CUSTOMER'), asyncHandler(controller.cancelOrder))
 router.get('/', roleMiddleware('ADMIN'), asyncHandler(controller.listOrders))
 router.patch('/:id/status', roleMiddleware('ADMIN'), asyncHandler(controller.updateOrderStatus))
+router.post('/:id/collect-cod', roleMiddleware('ADMIN'), asyncHandler(controller.collectCodCash))
 router.patch('/:id/assign-rider', roleMiddleware('ADMIN'), asyncHandler(controller.assignRider))
 
 module.exports = router

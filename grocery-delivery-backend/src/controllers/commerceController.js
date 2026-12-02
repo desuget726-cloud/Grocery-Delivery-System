@@ -331,10 +331,17 @@ async function verifyChapaTransaction(req, txRef) {
       data: { status: 'PAID' },
     })
     if (changed.count) {
-      await tx.order.updateMany({
-        where: { id: transaction.orderId, paymentStatus: { in: ['PENDING', 'FAILED'] } },
-        data: { paymentStatus: 'PAID' },
+      const orderUpdated = await tx.order.updateMany({
+        where: {
+          id: transaction.orderId,
+          paymentStatus: { in: ['PENDING', 'FAILED'] },
+          orderStatus: { not: 'CANCELED' },
+        },
+        data: { paymentStatus: 'PAID', paidAt: new Date() },
       })
+      if (orderUpdated.count !== 1) {
+        throw httpError(409, 'This order is no longer eligible for Chapa payment')
+      }
       await logAudit({
         req,
         user: req.user,
@@ -637,7 +644,6 @@ exports.publicSettings = async (req, res) => {
       minOrderAmount: settings.minOrderAmount,
       vatRate: settings.vatRate,
       requireDeliveryOtp: settings.requireDeliveryOtp,
-      zones: settings.zones,
       paymentGateways,
       timeSlots: settings.timeSlots,
     },
@@ -648,7 +654,7 @@ exports.updateSettings = async (req, res) => {
   const fields = [
     'storeName', 'tagline', 'supportEmail', 'supportPhone', 'warehouseAddress', 'logoUrl',
     'isStoreOpen', 'maintenanceMessage', 'freeDeliveryThreshold', 'standardFee', 'expressFee',
-    'minOrderAmount', 'vatRate', 'requireDeliveryOtp', 'zones', 'paymentGateways', 'timeSlots',
+    'minOrderAmount', 'vatRate', 'requireDeliveryOtp', 'paymentGateways', 'timeSlots',
   ]
   const data = {}
   for (const field of fields) {
@@ -663,7 +669,7 @@ exports.updateSettings = async (req, res) => {
   for (const field of ['isStoreOpen', 'requireDeliveryOtp']) {
     if (data[field] !== undefined && typeof data[field] !== 'boolean') throw httpError(400, `${field} must be a boolean`)
   }
-  for (const field of ['zones', 'timeSlots']) {
+  for (const field of ['timeSlots']) {
     if (data[field] !== undefined && !Array.isArray(data[field])) throw httpError(400, `${field} must be an array`)
   }
   if (data.paymentGateways !== undefined &&

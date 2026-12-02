@@ -35,7 +35,7 @@ function normalizedStatus(status = '') {
   const aliases = {
     pending: 'placed',
     accepted: 'confirmed',
-    packed: 'confirmed',
+    packed: 'preparing',
     'picked up': 'out for delivery',
     cancelled: 'canceled',
   }
@@ -47,6 +47,7 @@ function statusLabel(status = '') {
   const labels = {
     placed: 'Placed',
     confirmed: 'Confirmed',
+    preparing: 'Preparing',
     'out for delivery': 'Out for Delivery',
     delivered: 'Delivered',
     canceled: 'Canceled',
@@ -194,12 +195,11 @@ function ReceiptModal({ order, onClose }) {
   const isPaid =
     paymentStatus === 'paid' ||
     paymentStatus === 'completed' ||
-    normalizedStatus(order.status) === 'delivered' ||
-    (!paymentStatus && !isCod)
+    (!isCod && !paymentStatus && normalizedStatus(order.status) === 'delivered')
   const paymentStamp = isPaid
-    ? `✓ Paid via ${paymentMethod}`
+    ? isCod ? '✓ Paid via Cash on Delivery' : `✓ Paid via ${paymentMethod}`
     : isCod
-      ? 'Cash on Delivery (Pending)'
+      ? 'Cash on Delivery • Payment Pending'
       : `Payment Pending via ${paymentMethod}`
   const customerName = order.address?.name || order.customerName || 'Customer'
   const customerPhone = order.address?.phone || order.customerPhone || ''
@@ -454,7 +454,7 @@ function ReceiptModal({ order, onClose }) {
               <span>Delivery Fee</span><span>{formatETB(deliveryFee)}</span>
             </div>
             <div className="flex justify-between gap-4 border-t border-gray-200 pt-3 text-lg font-extrabold text-[#0E532B]">
-              <span>Total {isPaid ? 'Paid' : 'Due'}</span><span>{formatETB(total)}</span>
+              <span>{isPaid ? 'Total Paid' : isCod ? 'Amount Due on Delivery' : 'Total Due'}</span><span>{formatETB(total)}</span>
             </div>
           </div>
         </section>
@@ -848,7 +848,12 @@ function MyOrders() {
             const canCancel = ['placed', 'pending'].includes(status)
             const chapaPayment = isChapaPayment(order.paymentMethod)
             const paymentStatus = String(order.paymentStatus || '').trim().toUpperCase()
-            const paymentBadge = chapaPayment ? paymentStatusBadge(paymentStatus) : null
+            const isCod = paymentLabel(order.paymentMethod) === 'COD'
+            const paymentBadge = isCod
+              ? paymentStatus === 'PAID'
+                ? { label: '✓ Paid via Cash on Delivery', classes: 'bg-emerald-100 text-emerald-800' }
+                : { label: 'Cash on Delivery • Payment Pending', classes: 'bg-amber-100 text-amber-800' }
+              : chapaPayment ? paymentStatusBadge(paymentStatus) : null
             const canPayWithChapa = chapaPayment
               && paymentStatus !== 'PAID'
               && status !== 'canceled'

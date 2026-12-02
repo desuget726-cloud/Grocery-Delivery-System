@@ -20,6 +20,7 @@ const routes = {
   support: require('./src/routes/supportRoutes'),
   notifications: require('./src/routes/notificationRoutes'),
   settings: require('./src/routes/settingRoutes'),
+  'delivery-zones': require('./src/routes/deliveryZoneRoutes'),
   admin: require('./src/routes/adminRoutes'),
 }
 

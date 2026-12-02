@@ -86,10 +86,40 @@ module.exports = {
     { name: 'Auth', description: 'Registration, sign-in, and password recovery.' },
     { name: 'Catalog', description: 'Product and category browsing and administration.' },
     { name: 'Orders & Checkout', description: 'Orders, order assignment, and Chapa checkout.' },
+    { name: 'Delivery Zones', description: 'Public active zones and admin zone management.' },
     { name: 'Delivery / Rider', description: 'Delivery staff dashboard and delivery completion.' },
     { name: 'Admin', description: 'Administrative dashboards, users, audit logs, and store settings.' },
   ],
   paths: {
+    '/api/delivery-zones': {
+      get: operation('Delivery Zones', 'List active delivery zones', {
+        successDescription: 'Active delivery zones sorted by name.',
+      }),
+    },
+    '/api/admin/delivery-zones': {
+      get: operation('Delivery Zones', 'List all delivery zones', {
+        protected: true,
+        description: adminOnly,
+      }),
+      post: operation('Delivery Zones', 'Create a delivery zone', {
+        protected: true,
+        description: adminOnly,
+        body: 'DeliveryZoneCreateRequest',
+        successCode: 201,
+      }),
+    },
+    '/api/admin/delivery-zones/{id}': {
+      parameters: [idParameter],
+      patch: operation('Delivery Zones', 'Update a delivery zone', {
+        protected: true,
+        description: adminOnly,
+        body: 'DeliveryZoneUpdateRequest',
+      }),
+      delete: operation('Delivery Zones', 'Delete a delivery zone', {
+        protected: true,
+        description: adminOnly,
+      }),
+    },
     '/api/auth/login': {
       post: operation('Auth', 'Sign in with email and password', {
         body: 'LoginRequest',
@@ -226,6 +256,13 @@ module.exports = {
         protected: true,
         description: adminOnly,
         body: 'OrderStatusRequest',
+      }),
+    },
+    '/api/orders/{id}/collect-cod': {
+      parameters: [idParameter],
+      post: operation('Orders & Checkout', 'Collect COD cash and mark the order delivered', {
+        protected: true,
+        description: adminOnly,
       }),
     },
     '/api/orders/{id}/assign-rider': {
@@ -531,6 +568,24 @@ module.exports = {
                 productId: { type: 'string' },
                 qty: { type: 'integer', minimum: 1 },
               },
+              DeliveryZoneCreateRequest: {
+                type: 'object',
+                required: ['name'],
+                properties: {
+                  name: { type: 'string', minLength: 1, maxLength: 100 },
+                  deliveryFee: { type: 'number', minimum: 0, default: 0 },
+                  isActive: { type: 'boolean', default: true },
+                },
+              },
+              DeliveryZoneUpdateRequest: {
+                type: 'object',
+                properties: {
+                  name: { type: 'string', minLength: 1, maxLength: 100 },
+                  deliveryFee: { type: 'number', minimum: 0 },
+                  isActive: { type: 'boolean' },
+                },
+                minProperties: 1,
+              },
             },
           },
           deliveryZone: { type: 'string' },
@@ -546,11 +601,11 @@ module.exports = {
         properties: {
           status: {
             type: 'string',
-            enum: ['PLACED', 'CONFIRMED', 'PACKED', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELED'],
+            enum: ['PLACED', 'CONFIRMED', 'PREPARING', 'PACKED', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELED'],
           },
           orderStatus: {
             type: 'string',
-            enum: ['PLACED', 'CONFIRMED', 'PACKED', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELED'],
+            enum: ['PLACED', 'CONFIRMED', 'PREPARING', 'PACKED', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELED'],
           },
         },
         anyOf: [{ required: ['status'] }, { required: ['orderStatus'] }],
@@ -625,7 +680,6 @@ module.exports = {
           minOrderAmount: { type: 'number', minimum: 0 },
           vatRate: { type: 'number', minimum: 0 },
           requireDeliveryOtp: { type: 'boolean' },
-          zones: { type: 'array', items: { type: 'string' } },
           paymentGateways: { type: 'object', additionalProperties: { type: 'boolean' } },
           timeSlots: { type: 'array', items: { type: 'string' } },
         },

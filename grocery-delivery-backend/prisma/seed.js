@@ -3,7 +3,20 @@ require('dotenv').config()
 const prisma = require('../src/config/prisma')
 
 async function main() {
-  console.log('Demo data seeding is disabled. Populate the database with verified store data.')
+  const existingZones = await prisma.deliveryZone.count()
+  if (existingZones === 0) {
+    await prisma.deliveryZone.createMany({
+      data: [
+        { name: 'Bole', deliveryFee: 40 },
+        { name: 'Kazanchis', deliveryFee: 50 },
+        { name: 'CMC', deliveryFee: 75 },
+        { name: 'Piassa', deliveryFee: 50 },
+        { name: 'Sarbet', deliveryFee: 45 },
+      ],
+      skipDuplicates: true,
+    })
+  }
+  console.log('Delivery zones are seeded.')
 }
 
 main()

@@ -1,6 +1,7 @@
 import {
   Check,
   Bike,
+  Banknote,
   CalendarDays,
   CreditCard,
   Eye,
@@ -34,6 +35,7 @@ const statusTabs = [
 const statusColors = {
   Placed: 'bg-orange-50 text-[#F04E00]',
   Confirm: 'bg-blue-50 text-[#0B4B8C]',
+  Preparing: 'bg-blue-50 text-[#0B4B8C]',
   Packed: 'bg-blue-50 text-[#0B4B8C]',
   'On The Way': 'bg-blue-50 text-[#0B4B8C]',
   Delivered: 'bg-blue-50 text-[#0B4B8C]',
@@ -42,7 +44,8 @@ const statusColors = {
 
 const orderStatusLabels = {
   PLACED: 'Placed',
-  CONFIRMED: 'Confirm',
+  CONFIRMED: 'Confirmed',
+  PREPARING: 'Preparing',
   PACKED: 'Packed',
   OUT_FOR_DELIVERY: 'On The Way',
   DELIVERED: 'Delivered',
@@ -51,15 +54,17 @@ const orderStatusLabels = {
 const orderStatusFilterKeys = {
   PLACED: 'placed',
   CONFIRMED: 'processing',
+  PREPARING: 'processing',
   PACKED: 'processing',
   OUT_FOR_DELIVERY: 'on_the_way',
   DELIVERED: 'delivered',
   CANCELED: 'canceled',
 }
-const assignableOrderStatuses = new Set(['PLACED', 'CONFIRMED', 'PACKED', 'OUT_FOR_DELIVERY', 'DELIVERED'])
+const assignableOrderStatuses = new Set(['PLACED', 'CONFIRMED', 'PREPARING', 'PACKED', 'OUT_FOR_DELIVERY', 'DELIVERED'])
 const orderStatusOptions = [
   { value: 'PLACED', label: 'Placed' },
-  { value: 'CONFIRMED', label: 'Confirm' },
+  { value: 'CONFIRMED', label: 'Confirmed' },
+  { value: 'PREPARING', label: 'Preparing' },
   { value: 'PACKED', label: 'Packed' },
   { value: 'OUT_FOR_DELIVERY', label: 'On The Way' },
   { value: 'DELIVERED', label: 'Delivered' },
@@ -75,6 +80,10 @@ function normalizeAdminOrder(order) {
     deliveryAddress: [order.deliveryZone, order.deliveryStreet].filter(Boolean).join(', '),
     status: orderStatusLabels[order.orderStatus] || order.status,
   }
+}
+
+function isCodOrder(order) {
+  return order.paymentMethod === 'COD' || String(order.paymentMethod || '').toLowerCase().includes('cash')
 }
 
 function RiderAssignmentModal({ order, riders, isSaving, onClose, onAssign, onUnassign, onAddRider }) {
@@ -172,6 +181,8 @@ function Orders() {
   const [selectedOrderId, setSelectedOrderId] = useState(null)
   const [riderAssignmentOrderId, setRiderAssignmentOrderId] = useState(null)
   const [isSavingRiderAssignment, setIsSavingRiderAssignment] = useState(false)
+  const [isCollectingOrderId, setIsCollectingOrderId] = useState(null)
+  const [codFilter, setCodFilter] = useState('')
   const requestedStatus = searchParams.get('status') ?? 'all'
   const selectedStatus = statusTabs.some(({ value }) => value === requestedStatus)
     ? requestedStatus
@@ -211,6 +222,13 @@ function Orders() {
           if (selectedStatus === 'all') return true
           return orderStatusFilterKeys[order.orderStatus] === selectedStatus
         })
+        .filter((order) => {
+          if (!codFilter) return true
+          if (!isCodOrder(order)) return false
+          return codFilter === 'pending'
+            ? order.paymentStatus !== 'PAID' && !['DELIVERED', 'CANCELED'].includes(order.orderStatus)
+            : order.paymentStatus === 'PAID' && order.orderStatus === 'DELIVERED'
+        })
         .filter((order) => !unassignedOnly || !order.deliveryStaff)
         .filter((order) => {
           if (!searchText) return true
@@ -228,10 +246,16 @@ function Orders() {
           )
         })
         .sort((first, second) => new Date(second.date) - new Date(first.date)),
-    [orders, searchDigits, searchText, selectedStatus, unassignedOnly],
+    [codFilter, orders, searchDigits, searchText, selectedStatus, unassignedOnly],
   )
 
   const selectedOrder = orders.find((order) => order.id === selectedOrderId)
+  const codCashPending = orders
+    .filter((order) => isCodOrder(order) && order.paymentStatus !== 'PAID' && !['DELIVERED', 'CANCELED'].includes(order.orderStatus))
+    .reduce((sum, order) => sum + Number(order.total || 0), 0)
+  const codCashCollected = orders
+    .filter((order) => isCodOrder(order) && order.paymentStatus === 'PAID' && order.orderStatus === 'DELIVERED')
+    .reduce((sum, order) => sum + Number(order.total || 0), 0)
 
   const updateOrder = async (orderId, update) => {
     const order = orders.find((item) => item.id === orderId)
@@ -244,6 +268,10 @@ function Orders() {
       if ('deliveryStaff' in update) {
         const { data } = await ordersApi.assignRider(orderId, update.deliveryStaff)
         updatedOrder = data.order
+      } else if (update.collectCash) {
+        setIsCollectingOrderId(orderId)
+        const { data } = await ordersApi.collectCodCash(orderId)
+        updatedOrder = data.order
       } else if ('status' in update) {
         const { data } = await ordersApi.updateStatus(orderId, update.status)
         updatedOrder = data.order
@@ -253,6 +281,7 @@ function Orders() {
         setOrders((current) => current.map((item) => item.id === orderId ? { ...item, ...normalized } : item))
       }
     } catch (error) {
+      if (update.collectCash) setIsCollectingOrderId(null)
       toast.error(getApiErrorMessage(error, 'Could not update this order.'))
       return false
     }
@@ -275,7 +304,16 @@ function Orders() {
         details: `${order.status} to ${update.status}`,
       })
       toast.success(`${order.id} status updated to ${update.status}.`)
+    } else if (update.collectCash) {
+      logAuditEvent({
+        action: 'Collected COD cash',
+        category: 'Administration',
+        resource: order.id,
+        details: `Collected ${formatCurrency(order.total)} and marked the order delivered.`,
+      })
+      toast.success(`Cash collected and ${order.id} marked delivered.`)
     }
+    if (update.collectCash) setIsCollectingOrderId(null)
     return true
   }
 
@@ -348,6 +386,35 @@ function Orders() {
             detail={t('orders.availableDeliveryStaff')}
           />
         </div>
+      </section>
+
+      <section aria-label="COD cash reconciliation" className="mb-6 grid gap-4 sm:grid-cols-2">
+        <button
+          type="button"
+          aria-pressed={codFilter === 'pending'}
+          onClick={() => setCodFilter((current) => current === 'pending' ? '' : 'pending')}
+          className={`rounded-xl border bg-white p-4 text-left transition hover:shadow-md ${codFilter === 'pending' ? 'border-amber-400 ring-2 ring-amber-200' : 'border-amber-100'}`}
+        >
+          <SummaryCardContent
+            label="COD Cash Pending Collection"
+            value={formatCurrency(codCashPending)}
+            icon={CreditCard}
+            iconClass="bg-amber-100 text-amber-800"
+          />
+        </button>
+        <button
+          type="button"
+          aria-pressed={codFilter === 'collected'}
+          onClick={() => setCodFilter((current) => current === 'collected' ? '' : 'collected')}
+          className={`rounded-xl border bg-white p-4 text-left transition hover:shadow-md ${codFilter === 'collected' ? 'border-emerald-400 ring-2 ring-emerald-200' : 'border-emerald-100'}`}
+        >
+          <SummaryCardContent
+            label="COD Cash Collected"
+            value={formatCurrency(codCashCollected)}
+            icon={Banknote}
+            iconClass="bg-emerald-100 text-emerald-800"
+          />
+        </button>
       </section>
 
       <section className="mb-4 space-y-3">
@@ -453,6 +520,15 @@ function Orders() {
                   </td>
                   <td className="whitespace-nowrap px-4 py-4 font-semibold text-[#0E532B]">
                     {formatCurrency(order.total)}
+                    {isCodOrder(order) && (
+                      <span className={`mt-1 block w-fit rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                        order.paymentStatus === 'PAID'
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'bg-amber-100 text-amber-800'
+                      }`}>
+                        {order.paymentStatus === 'PAID' ? 'COD - Paid' : 'COD - Unpaid'}
+                      </span>
+                    )}
                   </td>
                   <td className="px-4 py-4">
                     {assignableOrderStatuses.has(order.orderStatus) ? (
@@ -501,7 +577,7 @@ function Orders() {
                       }
                       className="block max-w-36 rounded-md border border-gray-200 bg-white px-2 py-1 text-xs text-slate-600 outline-none focus:border-[#1E8E3E]"
                     >
-                      {orderStatusOptions.map(({ value, label }) => (
+                      {orderStatusOptions.filter(({ value }) => value !== 'PACKED' || order.orderStatus === 'PACKED').map(({ value, label }) => (
                         <option key={value} value={value}>
                           {t(label)}
                         </option>
@@ -509,6 +585,17 @@ function Orders() {
                     </select>
                   </td>
                   <td className="px-4 py-4 text-right">
+                    {isCodOrder(order) && order.paymentStatus !== 'PAID' && order.orderStatus === 'OUT_FOR_DELIVERY' && (
+                      <button
+                        type="button"
+                        disabled={isCollectingOrderId === order.id}
+                        onClick={() => updateOrder(order.id, { collectCash: true })}
+                        className="mb-2 inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white transition hover:bg-emerald-800 disabled:cursor-wait disabled:opacity-60"
+                      >
+                        <Banknote aria-hidden="true" size={14} />
+                        {isCollectingOrderId === order.id ? 'Saving…' : 'Collect Cash & Mark Delivered'}
+                      </button>
+                    )}
                     <button
                       type="button"
                       aria-label={`${t('orders.viewOrderDetails')} ${order.id}`}
@@ -571,7 +658,7 @@ function Orders() {
                   onChange={(event) => updateOrder(selectedOrder.id, { status: event.target.value })}
                   className="rounded-md border border-gray-200 bg-white px-2 py-1 text-xs text-slate-600 outline-none focus:border-[#1E8E3E]"
                 >
-                  {orderStatusOptions.map(({ value, label }) => (
+                  {orderStatusOptions.filter(({ value }) => value !== 'PACKED' || selectedOrder.orderStatus === 'PACKED').map(({ value, label }) => (
                     <option key={value} value={value}>{t(label)}</option>
                   ))}
                 </select>

@@ -3,6 +3,7 @@ import { CheckCircle2, ClipboardList, PackageCheck, Truck } from 'lucide-react'
 const steps = [
   { label: 'Placed', Icon: ClipboardList },
   { label: 'Confirmed', Icon: CheckCircle2 },
+  { label: 'Preparing', Icon: PackageCheck },
   { label: 'Out for Delivery', Icon: Truck },
   { label: 'Delivered', Icon: PackageCheck },
 ]
@@ -12,7 +13,8 @@ function normalizeStatus(status = '') {
   const aliases = {
     pending: 'placed',
     accepted: 'confirmed',
-    packed: 'confirmed',
+    packed: 'preparing',
+    preparing: 'preparing',
     'picked up': 'out for delivery',
     cancelled: 'canceled',
   }

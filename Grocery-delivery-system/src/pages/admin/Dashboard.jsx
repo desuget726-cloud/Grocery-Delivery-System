@@ -22,6 +22,7 @@ const chart = { left: 48, right: 544, top: 24, bottom: 170 }
 const orderStatuses = [
   'PLACED',
   'CONFIRMED',
+  'PREPARING',
   'PACKED',
   'OUT_FOR_DELIVERY',
   'DELIVERED',
@@ -30,6 +31,7 @@ const orderStatuses = [
 const statusNames = {
   PLACED: 'Placed',
   CONFIRMED: 'Confirmed',
+  PREPARING: 'Preparing',
   PACKED: 'Packed',
   OUT_FOR_DELIVERY: 'Out for Delivery',
   DELIVERED: 'Delivered',
@@ -38,6 +40,7 @@ const statusNames = {
 const statusTones = {
   PLACED: 'bg-orange-50 text-[#F04E00]',
   CONFIRMED: 'bg-emerald-50 text-[#1E8E3E]',
+  PREPARING: 'bg-blue-50 text-[#0B4B8C]',
   PACKED: 'bg-blue-50 text-[#0B4B8C]',
   OUT_FOR_DELIVERY: 'bg-violet-50 text-violet-700',
   DELIVERED: 'bg-emerald-50 text-[#1E8E3E]',
@@ -46,6 +49,7 @@ const statusTones = {
 const statusColors = {
   PLACED: '#F04E00',
   CONFIRMED: '#1E8E3E',
+  PREPARING: '#0B4B8C',
   PACKED: '#0B4B8C',
   OUT_FOR_DELIVERY: '#7C3AED',
   DELIVERED: '#4D9C69',
@@ -847,6 +851,27 @@ function Dashboard() {
         {cards.map((item) => (
           <SparklineCard key={item.titleKey} item={item} />
         ))}
+      </section>
+
+      <section aria-label="COD cash reconciliation" className="mb-5 grid gap-4 sm:grid-cols-2">
+        <Link
+          to="/admin/orders?status=all"
+          className="rounded-2xl border border-amber-100 bg-amber-50 p-4 transition hover:border-amber-300"
+        >
+          <p className="text-sm font-semibold text-amber-900">COD Cash Pending Collection</p>
+          <p className="mt-1 text-2xl font-extrabold text-amber-950">
+            {formatCurrency(data?.codReconciliation?.pendingCollection || 0)}
+          </p>
+        </Link>
+        <Link
+          to="/admin/orders?status=delivered"
+          className="rounded-2xl border border-emerald-100 bg-emerald-50 p-4 transition hover:border-emerald-300"
+        >
+          <p className="text-sm font-semibold text-emerald-900">COD Cash Collected</p>
+          <p className="mt-1 text-2xl font-extrabold text-emerald-950">
+            {formatCurrency(data?.codReconciliation?.collected || 0)}
+          </p>
+        </Link>
       </section>
 
       <section

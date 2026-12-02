@@ -1,13 +1,13 @@
-export function getDeliveryFee(settings, subtotal, freeDelivery = false) {
+export function getDeliveryFee(settings, subtotal, freeDelivery = false, zoneDeliveryFee) {
   if (!settings) return null
 
   const threshold = Number(settings.freeDeliveryThreshold)
-  const standardFee = Number(settings.standardFee)
-  if (!Number.isFinite(threshold) || !Number.isFinite(standardFee)) return null
+  if (!Number.isFinite(threshold)) return null
 
   if (subtotal === 0 || subtotal >= threshold || freeDelivery) {
     return 0
   }
 
-  return standardFee
+  const fee = Number(zoneDeliveryFee === undefined ? settings.standardFee : zoneDeliveryFee)
+  return Number.isFinite(fee) && fee >= 0 ? fee : null
 }

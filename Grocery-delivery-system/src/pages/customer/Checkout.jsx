@@ -8,27 +8,28 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../../context/AuthContext.jsx'
 import { useCart } from '../../context/CartContext.jsx'
+import { useDelivery } from '../../context/DeliveryContext.jsx'
 import { useStoreSettings } from '../../context/StoreSettingsContext.jsx'
 import { useToast } from '../../context/ToastContext.jsx'
 import { getApiErrorMessage, orders as ordersApi, payments as paymentsApi } from '../../services/api.js'
 import { getDeliveryFee } from '../../utils/cartPricing.js'
 import formatCurrency from '../../utils/formatCurrency.js'
 
+const codMaxOrderTotal = Number(import.meta.env.VITE_COD_MAX_ORDER_TOTAL || 5000)
+
 function Checkout() {
   const toast = useToast()
   const storeSettings = useStoreSettings()
   const { cart, totalPrice, clearCart, promoCode, coupon } = useCart()
+  const { deliveryZones, deliveryZonesLoading } = useDelivery()
   const { user } = useAuth()
   const [paymentMethod, setPaymentMethod] = useState('Cash on Delivery')
+  const [selectedZone, setSelectedZone] = useState('')
   const [deliverySlot, setDeliverySlot] = useState('')
   const [errorMessage, setErrorMessage] = useState('')
   const [placedOrder, setPlacedOrder] = useState(null)
   const [isProcessing, setIsProcessing] = useState(false)
   const [paymentError, setPaymentError] = useState('')
-  const deliveryZones = (storeSettings?.zones || [])
-    .filter((zone) => typeof zone === 'string' || (zone && zone.active !== false))
-    .map((zone) => typeof zone === 'string' ? zone : zone.name)
-    .filter(Boolean)
   const deliverySlots = (storeSettings?.timeSlots || [])
     .filter((slot) => typeof slot === 'string' || (slot && slot.active !== false))
     .map((slot) => typeof slot === 'string' ? slot : slot.name)
@@ -37,9 +38,6 @@ function Checkout() {
     storeSettings?.paymentGateways?.chapa === true && 'Chapa (Telebirr, CBE Birr & Cards)',
     storeSettings?.paymentGateways?.cashOnDelivery === true && 'Cash on Delivery',
   ].filter(Boolean)
-  const activePaymentMethod = paymentMethods.includes(paymentMethod)
-    ? paymentMethod
-    : paymentMethods[0] || ''
   const activeDeliverySlot = deliverySlots.includes(deliverySlot)
     ? deliverySlot
     : deliverySlots[0] || ''
@@ -52,10 +50,18 @@ function Checkout() {
     storeSettings,
     totalPrice,
     coupon?.discountType === 'FREE_DELIVERY',
+    deliveryZones.find((zone) => zone.name === selectedZone)?.deliveryFee,
   )
   const total = deliveryFee === null
     ? null
     : Math.max(0, totalPrice - discount) + deliveryFee
+  const codOverLimit = total !== null && total > codMaxOrderTotal
+  const availablePaymentMethods = paymentMethods.filter(
+    (method) => method !== 'Cash on Delivery' || !codOverLimit,
+  )
+  const activePaymentMethod = availablePaymentMethods.includes(paymentMethod)
+    ? paymentMethod
+    : availablePaymentMethods[0] || ''
 
   const handleSubmit = async (event) => {
     event.preventDefault()
@@ -67,8 +73,14 @@ function Checkout() {
       toast.error(message)
       return
     }
-    if (!storeSettings || deliveryZones.length === 0 || deliverySlots.length === 0 || paymentMethods.length === 0 || deliveryFee === null) {
+    if (!storeSettings || deliveryZonesLoading || deliveryZones.length === 0 || deliverySlots.length === 0 || paymentMethods.length === 0 || deliveryFee === null) {
       const message = 'Delivery settings are unavailable. Please try again later.'
+      setErrorMessage(message)
+      toast.error(message)
+      return
+    }
+    if (!activePaymentMethod) {
+      const message = 'Select an available payment method to place this order.'
       setErrorMessage(message)
       toast.error(message)
       return
@@ -92,7 +104,7 @@ function Checkout() {
       toast.error(message)
       return
     }
-    if (!deliveryZones.includes(zone) || !street) {
+    if (!deliveryZones.some((deliveryZone) => deliveryZone.name === zone) || !street) {
       const message = 'Choose a delivery zone and enter your street or landmark.'
       setErrorMessage(message)
       toast.error(message)
@@ -188,7 +200,7 @@ function Checkout() {
         <div className="mt-7 grid gap-4 rounded-2xl bg-[#F0F7F1] p-5 text-left sm:grid-cols-2">
           <div>
             <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Payment Status</p>
-            <p className="mt-1 font-bold text-[#0E532B]">{placedOrder.paymentStatus || 'PENDING_COD'}</p>
+            <p className="mt-1 font-bold text-[#0E532B]">{placedOrder.paymentStatus || 'PENDING'}</p>
           </div>
           <div>
             <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Payment reference</p>
@@ -311,12 +323,13 @@ function Checkout() {
                 <select
                   required
                   name="zone"
-                  defaultValue=""
+                  value={selectedZone}
+                  onChange={(event) => setSelectedZone(event.target.value)}
                   className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 outline-none focus:border-[#1E8E3E] focus:ring-2 focus:ring-[#1E8E3E]/15"
                 >
                   <option value="" disabled>Select your zone</option>
                   {deliveryZones.map((zone) => (
-                    <option key={zone} value={zone}>{zone}</option>
+                    <option key={zone.id} value={zone.name}>{zone.name}</option>
                   ))}
                 </select>
               </label>
@@ -365,14 +378,17 @@ function Checkout() {
           <fieldset className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
             <legend className="px-1 text-lg font-bold text-[#0E532B]">Payment Method</legend>
             <div className="mt-3 grid gap-3 sm:grid-cols-2">
-              {paymentMethods.map((method) => (
+              {paymentMethods.map((method) => {
+                const isCod = method === 'Cash on Delivery'
+                const isDisabled = isCod && codOverLimit
+                return (
                 <label
                   key={method}
-                  className={`flex cursor-pointer items-center gap-3 rounded-xl border p-4 transition ${
+                  className={`flex items-center gap-3 rounded-xl border p-4 transition ${
                     activePaymentMethod === method
                       ? 'border-[#1E8E3E] bg-[#1E8E3E]/5'
                       : 'border-slate-200 hover:border-[#1E8E3E]/50'
-                  }`}
+                  } ${isDisabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'}`}
                 >
                   <input
                     type="radio"
@@ -380,12 +396,19 @@ function Checkout() {
                     value={method}
                     checked={activePaymentMethod === method}
                     onChange={() => setPaymentMethod(method)}
+                    disabled={isDisabled}
                     className="h-4 w-4 accent-[#1E8E3E]"
                   />
                   <span className="font-semibold text-slate-800">{method}</span>
                 </label>
-              ))}
+                )
+              })}
             </div>
+            {codOverLimit && (
+              <p role="note" className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-sm font-medium text-amber-800">
+                Orders over {codMaxOrderTotal.toLocaleString('en-US')} ETB require online payment via Chapa.
+              </p>
+            )}
           </fieldset>
 
           {errorMessage && (
@@ -431,7 +454,7 @@ function Checkout() {
           </dl>
           <button
             type="submit"
-            disabled={isProcessing || deliveryFee === null || deliveryZones.length === 0 || deliverySlots.length === 0 || paymentMethods.length === 0}
+            disabled={isProcessing || deliveryFee === null || deliveryZonesLoading || deliveryZones.length === 0 || deliverySlots.length === 0 || !activePaymentMethod}
             className="mt-6 w-full rounded-xl bg-[#1E8E3E] px-4 py-3 font-bold text-white transition hover:bg-[#0E532B]"
           >
             {isProcessing ? 'Placing order…' : activePaymentMethod === 'Cash on Delivery'

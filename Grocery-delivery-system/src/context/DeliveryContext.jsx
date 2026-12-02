@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
-import { delivery as deliveryApi, getApiErrorMessage } from '../services/api.js'
+import { delivery as deliveryApi, deliveryZones as deliveryZonesApi, getApiErrorMessage } from '../services/api.js'
 import { logAuditEvent } from '../services/auditLog.js'
 import { useAuth } from './AuthContext.jsx'
 import { useToast } from './ToastContext.jsx'
@@ -83,6 +83,8 @@ export function DeliveryProvider({ children }) {
   const toast = useToast()
   const { isAuthenticated, loading: authLoading, user } = useAuth()
   const [deliveryState, setDeliveryState] = useState(emptyState)
+  const [deliveryZones, setDeliveryZones] = useState([])
+  const [deliveryZonesLoading, setDeliveryZonesLoading] = useState(true)
   const [loading, setLoading] = useState(false)
   const [dashboardRequestComplete, setDashboardRequestComplete] = useState(false)
   const stateRef = useRef(deliveryState)
@@ -96,6 +98,35 @@ export function DeliveryProvider({ children }) {
     setDeliveryState(next)
     return next
   }, [])
+
+  const refreshDeliveryZones = useCallback(async () => {
+    setDeliveryZonesLoading(true)
+    try {
+      const zones = await deliveryZonesApi.getActive()
+      setDeliveryZones(zones)
+    } catch (error) {
+      toast.error(getApiErrorMessage(error, 'Could not load delivery zones.'))
+    } finally {
+      setDeliveryZonesLoading(false)
+    }
+  }, [toast])
+
+  useEffect(() => {
+    let active = true
+    deliveryZonesApi.getActive()
+      .then((zones) => {
+        if (active) setDeliveryZones(zones)
+      })
+      .catch((error) => {
+        if (active) toast.error(getApiErrorMessage(error, 'Could not load delivery zones.'))
+      })
+      .finally(() => {
+        if (active) setDeliveryZonesLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [toast])
 
   const refreshDashboard = useCallback(async () => {
     if (authLoading) return
@@ -218,7 +249,7 @@ export function DeliveryProvider({ children }) {
     const order = stateRef.current.activeOrders.find((item) => item.id === orderId)
     if (!order) throw new Error('This order is no longer active.')
     const transitions = {
-      Accepted: { label: 'Picked Up', apiStatus: 'PACKED' },
+      Accepted: { label: 'Picked Up', apiStatus: 'PREPARING' },
       'Picked Up': { label: 'Out for Delivery', apiStatus: 'OUT_FOR_DELIVERY' },
     }
     const transition = transitions[order.status]
@@ -342,6 +373,9 @@ export function DeliveryProvider({ children }) {
 
   const value = {
     ...deliveryState,
+    deliveryZones,
+    deliveryZonesLoading,
+    refreshDeliveryZones,
     loading: loading || (
       isAuthenticated &&
       user?.role === 'delivery' &&

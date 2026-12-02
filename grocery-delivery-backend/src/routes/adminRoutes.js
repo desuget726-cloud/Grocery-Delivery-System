@@ -4,6 +4,7 @@ const roleMiddleware = require('../middleware/roleMiddleware')
 const { asyncHandler } = require('../utils/http')
 const admin = require('../controllers/adminController')
 const commerce = require('../controllers/commerceController')
+const deliveryZones = require('../controllers/deliveryZoneController')
 
 const router = express.Router()
 router.use(authMiddleware, roleMiddleware('ADMIN'))
@@ -13,6 +14,10 @@ router.get('/inventory/low-stock', asyncHandler(admin.listProductsInventory))
 router.get('/inventory/movements', asyncHandler(admin.listStockMovements))
 router.get('/audit-logs', asyncHandler(admin.auditLogs))
 router.get('/orders/:id', asyncHandler(admin.adminOrderDetail))
+router.get('/delivery-zones', asyncHandler(deliveryZones.listAll))
+router.post('/delivery-zones', asyncHandler(deliveryZones.create))
+router.patch('/delivery-zones/:id', asyncHandler(deliveryZones.update))
+router.delete('/delivery-zones/:id', asyncHandler(deliveryZones.remove))
 
 for (const group of ['customers', 'delivery-staff']) {
   router.get(`/${group}`, asyncHandler(commerce.listStaff))

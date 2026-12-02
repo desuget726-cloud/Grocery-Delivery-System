@@ -24,16 +24,16 @@ export function getApiErrorMessage(error, fallback = 'The request could not be c
 const orderStatusAliases = {
   PENDING: 'PLACED',
   CONFIRM: 'CONFIRMED',
-  PREPARING: 'PACKED',
-  PROCESSING: 'PACKED',
+  PROCESSING: 'PREPARING',
   ON_THE_WAY: 'OUT_FOR_DELIVERY',
   ACCEPTED: 'CONFIRMED',
-  PICKED_UP: 'PACKED',
+  PICKED_UP: 'PREPARING',
   CANCELLED: 'CANCELED',
 }
 const orderStatusValues = new Set([
   'PLACED',
   'CONFIRMED',
+  'PREPARING',
   'PACKED',
   'OUT_FOR_DELIVERY',
   'DELIVERED',
@@ -82,6 +82,7 @@ export function normalizeOrder(order) {
   const orderStatuses = {
     PLACED: 'Placed',
     CONFIRMED: 'Confirmed',
+    PREPARING: 'Preparing',
     PACKED: 'Packed',
     OUT_FOR_DELIVERY: 'Out for Delivery',
     DELIVERED: 'Delivered',
@@ -197,6 +198,10 @@ export const orders = {
     const response = await api.patch(`/orders/${id}/status`, { status: normalizeOrderStatus(status) })
     return { ...response, data: { ...response.data, order: normalizeOrder(response.data.order) } }
   },
+  async collectCodCash(id) {
+    const response = await api.post(`/orders/${id}/collect-cod`)
+    return { ...response, data: { ...response.data, order: normalizeOrder(response.data.order) } }
+  },
   async assignRider(id, riderId) {
     const resolvedRiderId = riderId === null
       ? null
@@ -227,6 +232,17 @@ export const delivery = {
   issue: (id, issue) => api.post(`/delivery/orders/${id}/issue`, { issue }),
   decline: (id) => api.patch(`/delivery/orders/${id}/decline`),
   auditLogs: (params) => api.get('/delivery/audit-logs', { params }),
+}
+
+export const deliveryZones = {
+  async getActive() {
+    const { data } = await api.get('/delivery-zones')
+    return data.zones || []
+  },
+  getAll: () => api.get('/admin/delivery-zones'),
+  create: (data) => api.post('/admin/delivery-zones', data),
+  update: (id, data) => api.patch(`/admin/delivery-zones/${id}`, data),
+  remove: (id) => api.delete(`/admin/delivery-zones/${id}`),
 }
 
 export const customers = {

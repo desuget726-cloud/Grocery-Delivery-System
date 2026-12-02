@@ -24,7 +24,7 @@ import { startTransition } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { Modal } from '../../components/admin/AdminUI.jsx'
 import { useLanguage } from '../../context/LanguageContext.jsx'
-import { useStoreSettings } from '../../context/StoreSettingsContext.jsx'
+import { useDelivery } from '../../context/DeliveryContext.jsx'
 import { useToast } from '../../context/ToastContext.jsx'
 import { deliveryStaff as deliveryStaffApi, getApiErrorMessage, orders as ordersApi, payments as paymentsApi } from '../../services/api.js'
 import { logAuditEvent } from '../../services/auditLog.js'
@@ -32,10 +32,11 @@ import formatCurrency from '../../utils/formatCurrency.js'
 
 const statuses = ['All', 'Available', 'On Delivery', 'Offline']
 const vehicleTypes = ['Motorbike', 'Delivery Van', 'Electric Scooter']
-const assignableOrderStatuses = new Set(['PLACED', 'CONFIRMED', 'PACKED', 'OUT_FOR_DELIVERY'])
+const assignableOrderStatuses = new Set(['PLACED', 'CONFIRMED', 'PREPARING', 'PACKED', 'OUT_FOR_DELIVERY'])
 const orderStatusLabels = {
   PLACED: 'Placed',
   CONFIRMED: 'Confirm',
+  PREPARING: 'Preparing',
   PACKED: 'Packed',
   OUT_FOR_DELIVERY: 'On The Way',
 }
@@ -552,7 +553,7 @@ function getRiderAvailability(rider) {
 
 function DeliveryStaff() {
   const { t } = useLanguage()
-  const storeSettings = useStoreSettings()
+  const { deliveryZones } = useDelivery()
   const toast = useToast()
   const location = useLocation()
   const navigate = useNavigate()
@@ -569,10 +570,7 @@ function DeliveryStaff() {
   const [riderModalOpen, setRiderModalOpen] = useState(false)
   const [assigningRiderId, setAssigningRiderId] = useState(null)
   const [isAssigningOrder, setIsAssigningOrder] = useState(false)
-  const zones = (storeSettings?.zones || [])
-    .filter((zone) => typeof zone === 'string' || (zone && zone.active !== false))
-    .map((zone) => typeof zone === 'string' ? zone : zone.name)
-    .filter(Boolean)
+  const zones = deliveryZones.map((zone) => zone.name)
 
   const refreshFleet = useCallback(async () => {
     setLoading(true)

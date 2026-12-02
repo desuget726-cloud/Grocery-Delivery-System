@@ -7,7 +7,6 @@ import {
   EyeOff,
   KeyRound,
   LockKeyhole,
-  MapPin,
   Plus,
   ShieldCheck,
   SlidersHorizontal,
@@ -17,8 +16,9 @@ import {
 } from 'lucide-react'
 import logo from '../../assets/logo.png'
 import { useAuth } from '../../context/AuthContext.jsx'
+import { useDelivery } from '../../context/DeliveryContext.jsx'
 import { logAuditEvent } from '../../services/auditLog.js'
-import { adminApi, getApiErrorMessage, notifications as notificationsApi, settings as settingsApi } from '../../services/api.js'
+import { adminApi, deliveryZones as deliveryZonesApi, getApiErrorMessage, notifications as notificationsApi, settings as settingsApi } from '../../services/api.js'
 import { useLanguage } from '../../context/LanguageContext.jsx'
 import { useToast } from '../../context/ToastContext.jsx'
 
@@ -41,13 +41,6 @@ const DEFAULT_SETTINGS = {
     expressFee: 120,
     minimumOrder: 150,
     maxRadius: 15,
-    zones: [
-      { id: 'bole', name: 'Bole', fee: 40, active: true },
-      { id: 'kazanchis', name: 'Kazanchis', fee: 50, active: true },
-      { id: 'cmc-ayat', name: 'CMC / Ayat', fee: 75, active: true },
-      { id: 'piassa', name: 'Piassa', fee: 50, active: true },
-      { id: 'sarbet', name: 'Sarbet', fee: 45, active: true },
-    ],
     timeSlots: [
       { id: 'express', name: 'Express', hours: '30–45 mins', active: true },
       { id: 'morning', name: 'Morning', hours: '8AM–11AM', active: true },
@@ -103,12 +96,6 @@ const settingTabs = [
 
 function fromApiSettings(record) {
   const paymentGateways = record.paymentGateways || {}
-  const zones = Array.isArray(record.zones)
-    ? record.zones.map((zone, index) => {
-        if (typeof zone !== 'string') return zone
-        return { id: `zone-${index}`, name: zone, fee: '', active: true }
-      })
-    : []
   const timeSlots = Array.isArray(record.timeSlots)
     ? record.timeSlots.map((slot, index) => typeof slot === 'string'
         ? { id: `slot-${index}`, name: slot, hours: slot, active: true }
@@ -134,7 +121,6 @@ function fromApiSettings(record) {
       standardFee: Number(record.standardFee),
       expressFee: Number(record.expressFee),
       minimumOrder: Number(record.minOrderAmount),
-      zones,
       timeSlots,
     },
     payments: {
@@ -168,7 +154,6 @@ function toApiSettings(settings) {
     minOrderAmount: Number(settings.delivery.minimumOrder),
     vatRate: Number(settings.payments.vatRate) / 100,
     requireDeliveryOtp: settings.rules.requireOtp,
-    zones: settings.delivery.zones,
     timeSlots: settings.delivery.timeSlots,
     paymentGateways: {
       telebirr: settings.payments.telebirr.active,
@@ -285,6 +270,7 @@ function Settings() {
   const { t } = useLanguage()
   const toast = useToast()
   const { changePassword, token } = useAuth()
+  const { refreshDeliveryZones } = useDelivery()
   const [settings, setSettings] = useState(DEFAULT_SETTINGS)
   const [savedSettingsSnapshot, setSavedSettingsSnapshot] = useState('')
   const [loadingSettings, setLoadingSettings] = useState(true)
@@ -296,6 +282,10 @@ function Settings() {
   const [zoneName, setZoneName] = useState('')
   const [zoneFee, setZoneFee] = useState('')
   const [zoneError, setZoneError] = useState('')
+  const [deliveryZones, setDeliveryZones] = useState([])
+  const [loadingZones, setLoadingZones] = useState(true)
+  const [savingZoneId, setSavingZoneId] = useState('')
+  const [creatingZone, setCreatingZone] = useState(false)
   const [passwordFields, setPasswordFields] = useState({
     current: '',
     next: '',
@@ -324,6 +314,23 @@ function Settings() {
       })
       .finally(() => {
         if (active) setLoadingSettings(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [toast])
+
+  useEffect(() => {
+    let active = true
+    deliveryZonesApi.getAll()
+      .then(({ data }) => {
+        if (active) setDeliveryZones(data.zones || [])
+      })
+      .catch((error) => {
+        if (active) toast.error(getApiErrorMessage(error, 'Could not load delivery zones.'))
+      })
+      .finally(() => {
+        if (active) setLoadingZones(false)
       })
     return () => {
       active = false
@@ -498,33 +505,108 @@ function Settings() {
     }
   }
 
-  const addZone = (event) => {
+  const addZone = async (event) => {
     event.preventDefault()
     const name = zoneName.trim()
-    const fee = Number(zoneFee)
     if (!name) {
       setZoneError(t('settings.enterZoneName'))
       toast.error(t('settings.enterZoneName'))
       return
     }
-    if (!zoneFee.trim() || !Number.isFinite(fee) || fee < 0) {
+    const fee = zoneFee.trim() ? Number(zoneFee) : 0
+    if (!Number.isFinite(fee) || fee < 0) {
       setZoneError(t('settings.enterValidDeliveryFee'))
       toast.error(t('settings.enterValidDeliveryFee'))
       return
     }
-    if (settings.delivery.zones.some((zone) => zone.name.toLowerCase() === name.toLowerCase())) {
-      setZoneError(t('settings.zoneAlreadyExists'))
-      toast.error(t('settings.zoneAlreadyExists'))
+    setZoneError('')
+    setCreatingZone(true)
+    try {
+      const { data } = await deliveryZonesApi.create({ name, deliveryFee: fee })
+      setDeliveryZones((current) => [...current, data.zone].sort((first, second) => first.name.localeCompare(second.name)))
+      setZoneName('')
+      setZoneFee('')
+      void refreshDeliveryZones()
+      toast.success('Delivery zone added.')
+    } catch (error) {
+      const message = getApiErrorMessage(error, 'Could not add this delivery zone.')
+      setZoneError(message)
+      toast.error(message)
+    } finally {
+      setCreatingZone(false)
+    }
+  }
+
+  const updateDeliveryZoneDraft = (zoneId, field, value) => {
+    setDeliveryZones((current) => current.map((zone) => zone.id === zoneId
+      ? { ...zone, [field]: value }
+      : zone))
+  }
+
+  const saveDeliveryZone = async (zone) => {
+    const fee = Number(zone.deliveryFee)
+    if (!zone.name.trim() || !Number.isFinite(fee) || fee < 0) {
+      const message = 'Enter a zone name and a valid non-negative delivery fee.'
+      setZoneError(message)
+      toast.error(message)
       return
     }
-    updateSection('delivery', 'zones', [
-      ...settings.delivery.zones,
-      { id: `zone-${Date.now()}`, name, fee, active: true },
-    ])
-    setZoneName('')
-    setZoneFee('')
     setZoneError('')
-    toast.info('Delivery zone added. Save changes to apply it.')
+    setSavingZoneId(zone.id)
+    try {
+      const { data } = await deliveryZonesApi.update(zone.id, {
+        name: zone.name.trim(),
+        deliveryFee: fee,
+      })
+      setDeliveryZones((current) => current
+        .map((item) => item.id === zone.id ? data.zone : item)
+        .sort((first, second) => first.name.localeCompare(second.name)))
+      void refreshDeliveryZones()
+      toast.success('Delivery zone updated.')
+    } catch (error) {
+      const message = getApiErrorMessage(error, 'Could not update this delivery zone.')
+      setZoneError(message)
+      toast.error(message)
+    } finally {
+      setSavingZoneId('')
+    }
+  }
+
+  const toggleDeliveryZone = async (zone) => {
+    setSavingZoneId(zone.id)
+    setZoneError('')
+    try {
+      const { data } = await deliveryZonesApi.update(zone.id, { isActive: !zone.isActive })
+      setDeliveryZones((current) => current.map((item) => item.id === zone.id
+        ? { ...item, isActive: data.zone.isActive }
+        : item))
+      void refreshDeliveryZones()
+      toast.success(`${data.zone.name} is now ${data.zone.isActive ? 'active' : 'inactive'}.`)
+    } catch (error) {
+      const message = getApiErrorMessage(error, 'Could not update this delivery zone.')
+      setZoneError(message)
+      toast.error(message)
+    } finally {
+      setSavingZoneId('')
+    }
+  }
+
+  const deleteDeliveryZone = async (zone) => {
+    if (!window.confirm(`Delete delivery zone "${zone.name}"?`)) return
+    setSavingZoneId(zone.id)
+    setZoneError('')
+    try {
+      await deliveryZonesApi.remove(zone.id)
+      setDeliveryZones((current) => current.filter((item) => item.id !== zone.id))
+      void refreshDeliveryZones()
+      toast.success(`${zone.name} deleted.`)
+    } catch (error) {
+      const message = getApiErrorMessage(error, 'Could not delete this delivery zone.')
+      setZoneError(message)
+      toast.error(message)
+    } finally {
+      setSavingZoneId('')
+    }
   }
 
   const submitPasswordChange = async (event) => {
@@ -657,67 +739,78 @@ function Settings() {
 
       <Card title="Addis Ababa delivery zones" description="Manage local delivery fees and temporarily pause service in a zone." badge="Synced with Checkout">
         <div className="space-y-2">
-          {settings.delivery.zones.map((zone) => (
-            <div key={zone.id} className="grid grid-cols-[minmax(0,1fr)_105px_auto_auto] items-center gap-2 rounded-xl border border-slate-100 px-3 py-2.5">
-              <div className="flex min-w-0 items-center gap-2">
-                <MapPin size={15} className="shrink-0 text-[#1E8E3E]" />
-                <span className="truncate text-sm font-semibold text-slate-700">{zone.name}</span>
-              </div>
+          {loadingZones ? (
+            <p role="status" className="rounded-xl bg-slate-50 p-4 text-center text-xs text-slate-500">Loading delivery zones…</p>
+          ) : deliveryZones.map((zone) => (
+            <div key={zone.id} className="grid gap-2 rounded-xl border border-slate-100 p-3 sm:grid-cols-[minmax(0,1fr)_125px_auto_auto_auto] sm:items-center">
+              <label className="min-w-0">
+                <span className="sr-only">Zone name</span>
+                <input
+                  value={zone.name}
+                  onChange={(event) => updateDeliveryZoneDraft(zone.id, 'name', event.target.value)}
+                  disabled={savingZoneId === zone.id}
+                  className="w-full rounded-lg border border-gray-300/80 px-3 py-2 text-sm font-semibold outline-none focus:border-[#1E8E3E] focus:ring-2 focus:ring-[#1E8E3E]/15"
+                />
+              </label>
               <label className="relative">
-                <span className="sr-only">{zone.name} {t('settings.deliveryFeeEtb')}</span>
+                <span className="sr-only">{zone.name} delivery fee in ETB</span>
                 <input
                   type="number"
                   min="0"
-                  value={zone.fee}
-                  onChange={(event) => setSettings((current) => ({
-                    ...current,
-                    delivery: {
-                      ...current.delivery,
-                      zones: current.delivery.zones.map((item) => item.id === zone.id ? { ...item, fee: event.target.value } : item),
-                    },
-                  }))}
-                  className="w-full rounded-lg border border-gray-300/80 px-3.5 py-2 pr-10 text-sm outline-none focus:border-[#1E8E3E] focus:ring-2 focus:ring-[#1E8E3E]/15"
+                  step="0.01"
+                  value={zone.deliveryFee}
+                  onChange={(event) => updateDeliveryZoneDraft(zone.id, 'deliveryFee', event.target.value)}
+                  disabled={savingZoneId === zone.id}
+                  className="w-full rounded-lg border border-gray-300/80 px-3 py-2 pr-12 text-sm outline-none focus:border-[#1E8E3E] focus:ring-2 focus:ring-[#1E8E3E]/15"
                 />
                 <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-slate-400">ETB</span>
               </label>
+              <span className={`w-fit rounded-full px-2.5 py-1 text-[10px] font-bold ${zone.isActive ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>
+                {zone.isActive ? 'Active' : 'Inactive'}
+              </span>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={zone.isActive}
+                  aria-label={`Set ${zone.name} ${zone.isActive ? 'inactive' : 'active'}`}
+                  disabled={savingZoneId === zone.id}
+                  onClick={() => toggleDeliveryZone(zone)}
+                  className={`relative inline-flex h-5 w-9 items-center rounded-full transition disabled:opacity-50 ${zone.isActive ? 'bg-[#1E8E3E]' : 'bg-slate-300'}`}
+                >
+                  <span className={`inline-block h-4 w-4 rounded-full bg-white shadow transition-transform ${zone.isActive ? 'translate-x-[18px]' : 'translate-x-0.5'}`} />
+                </button>
+                <button
+                  type="button"
+                  disabled={savingZoneId === zone.id}
+                  onClick={() => saveDeliveryZone(zone)}
+                  className="rounded-lg bg-[#1E8E3E] px-3 py-2 text-xs font-semibold text-white hover:bg-[#0E532B] disabled:opacity-50"
+                >
+                  {savingZoneId === zone.id ? 'Saving…' : 'Save'}
+                </button>
+              </div>
               <button
                 type="button"
-                role="switch"
-                aria-checked={zone.active}
-                aria-label={`${zone.name} ${t('settings.zoneActive')}`}
-                onClick={() => setSettings((current) => ({
-                  ...current,
-                  delivery: {
-                    ...current.delivery,
-                    zones: current.delivery.zones.map((item) => item.id === zone.id ? { ...item, active: !item.active } : item),
-                  },
-                }))}
-                className={`relative inline-flex h-5 w-9 items-center rounded-full transition ${zone.active ? 'bg-[#1E8E3E]' : 'bg-slate-300'}`}
-              >
-                <span className={`inline-block h-4 w-4 rounded-full bg-white shadow transition-transform ${zone.active ? 'translate-x-[18px]' : 'translate-x-0.5'}`} />
-              </button>
-              <button
-                type="button"
-                onClick={() => setSettings((current) => ({
-                  ...current,
-                  delivery: { ...current.delivery, zones: current.delivery.zones.filter((item) => item.id !== zone.id) },
-                }))}
+                disabled={savingZoneId === zone.id}
+                onClick={() => deleteDeliveryZone(zone)}
                 aria-label={`${t('settings.removeZone')} ${zone.name}`}
-                className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-orange-50 hover:text-[#F04E00]"
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-orange-50 hover:text-[#F04E00] disabled:opacity-50"
               >
                 <Trash2 size={14} />
               </button>
             </div>
           ))}
-          {settings.delivery.zones.length === 0 && <p className="rounded-xl bg-slate-50 p-4 text-center text-xs text-slate-500">{t('settings.noDeliveryZonesConfigured')}</p>}
+          {!loadingZones && deliveryZones.length === 0 && (
+            <p className="rounded-xl bg-slate-50 p-4 text-center text-xs text-slate-500">{t('settings.noDeliveryZonesConfigured')}</p>
+          )}
         </div>
+        {zoneError && <p role="alert" className="mt-3 rounded-xl bg-rose-50 p-3 text-xs text-rose-700">{zoneError}</p>}
         <form onSubmit={addZone} className="mt-4 rounded-xl border border-dashed border-slate-300 p-3">
           <div className="grid gap-2 sm:grid-cols-[1fr_150px_auto]">
             <input value={zoneName} onChange={(event) => setZoneName(event.target.value)} placeholder={t('settings.newZoneName')} aria-label={t('settings.newZoneName')} className="w-full rounded-lg border border-gray-300/80 px-3.5 py-2 text-sm outline-none focus:border-[#1E8E3E] focus:ring-2 focus:ring-[#1E8E3E]/15" />
-            <input type="number" min="0" value={zoneFee} onChange={(event) => setZoneFee(event.target.value)} placeholder={t('settings.feeEtb')} aria-label={t('settings.newZoneDeliveryFee')} className="w-full rounded-lg border border-gray-300/80 px-3.5 py-2 text-sm outline-none focus:border-[#1E8E3E] focus:ring-2 focus:ring-[#1E8E3E]/15" />
-            <button type="submit" className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg bg-[#1E8E3E] px-4 text-xs font-semibold text-white hover:bg-[#0E532B]"><Plus size={14} /> {t('Add Zone')}</button>
+            <input type="number" min="0" step="0.01" value={zoneFee} onChange={(event) => setZoneFee(event.target.value)} placeholder={t('settings.feeEtb')} aria-label={t('settings.newZoneDeliveryFee')} className="w-full rounded-lg border border-gray-300/80 px-3.5 py-2 text-sm outline-none focus:border-[#1E8E3E] focus:ring-2 focus:ring-[#1E8E3E]/15" />
+            <button type="submit" disabled={creatingZone} className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg bg-[#1E8E3E] px-4 text-xs font-semibold text-white hover:bg-[#0E532B] disabled:opacity-50"><Plus size={14} /> {creatingZone ? 'Adding…' : t('Add Zone')}</button>
           </div>
-          {zoneError && <p role="alert" className="mt-2 text-xs text-[#F04E00]">{zoneError}</p>}
         </form>
       </Card>
 

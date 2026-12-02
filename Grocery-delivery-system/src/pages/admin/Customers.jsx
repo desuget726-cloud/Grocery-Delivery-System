@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import formatCurrency from '../../utils/formatCurrency.js'
 import { useLanguage } from '../../context/LanguageContext.jsx'
+import { useDelivery } from '../../context/DeliveryContext.jsx'
 import { useToast } from '../../context/ToastContext.jsx'
 import { logAuditEvent } from '../../services/auditLog.js'
 import { customers as customersApi, getApiErrorMessage } from '../../services/api.js'
@@ -80,6 +81,7 @@ function TierBadge({ tier }) {
 
 function CustomerModal({ onClose, onAdd }) {
   const { t } = useLanguage()
+  const { deliveryZones, deliveryZonesLoading } = useDelivery()
   const [form, setForm] = useState({ name: '', email: '', phone: '+251 ', area: '', password: '' })
   const update = (field) => (event) =>
     setForm((current) => ({ ...current, [field]: event.target.value }))
@@ -170,16 +172,15 @@ function CustomerModal({ onClose, onAdd }) {
               <span className="mb-1.5 block text-xs font-semibold text-gray-700">{t('customers.deliveryArea')}</span>
               <select
                 required
+                disabled={deliveryZonesLoading || deliveryZones.length === 0}
                 value={form.area}
                 onChange={update('area')}
                 className="w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-sm outline-none transition focus:border-[#1E8E3E] focus:ring-2 focus:ring-emerald-100"
               >
-                <option value="" disabled>{t('customers.selectArea')}</option>
-                <option>Bole</option>
-                <option>Kazanchis</option>
-                <option>CMC</option>
-                <option>Sarbet</option>
-                <option>Piassa</option>
+                <option value="" disabled>
+                  {deliveryZonesLoading ? 'Loading delivery zones…' : t('customers.selectArea')}
+                </option>
+                {deliveryZones.map((zone) => <option key={zone.id} value={zone.name}>{zone.name}</option>)}
               </select>
             </label>
           </div>
