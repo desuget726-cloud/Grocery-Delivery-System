@@ -231,6 +231,8 @@ model Order {
   deliveryOtp    String
   deliveryNote   String?
   issueReport    String?
+  deliveryRating Int?
+  deliveryRatedAt DateTime?
   deliveredAt    DateTime?
   paidAt         DateTime?
   createdAt      DateTime      @default(now())
@@ -255,6 +257,7 @@ model OrderItem {
   qty       Int
   order     Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
   product   Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+  reviews   Review[]
 
   @@index([orderId])
   @@index([productId])
@@ -295,6 +298,7 @@ model Coupon {
 model Review {
   id         String       @id @default(cuid())
   productId  String
+  orderItemId String?      @unique
   userId     String
   orderCode  String
   rating     Int
@@ -303,9 +307,9 @@ model Review {
   status     ReviewStatus @default(PENDING)
   createdAt  DateTime     @default(now())
   product    Product      @relation(fields: [productId], references: [id], onDelete: Cascade)
+  orderItem  OrderItem?   @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
   user       User         @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  @@unique([productId, userId, orderCode])
   @@index([productId, status])
   @@index([userId, createdAt])
 }

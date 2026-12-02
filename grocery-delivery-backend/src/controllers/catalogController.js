@@ -144,7 +144,14 @@ exports.listProducts = async (req, res) => {
 exports.getProduct = async (req, res) => {
   const product = await prisma.product.findFirst({
     where: { id: req.params.id, isActive: true },
-    include: { category: true, reviews: { where: { status: 'PUBLISHED' }, include: { user: { select: { id: true, fullName: true, avatar: true } } } } },
+    include: {
+      category: true,
+      reviews: {
+        where: { status: 'PUBLISHED' },
+        include: { user: { select: { id: true, fullName: true, avatar: true } } },
+        orderBy: { createdAt: 'desc' },
+      },
+    },
   })
   if (!product) throw httpError(404, 'Product not found')
   const relatedProducts = await prisma.product.findMany({

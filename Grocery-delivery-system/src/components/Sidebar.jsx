@@ -14,11 +14,13 @@ import {
   Users,
   X,
 } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import logo from '../assets/logo.png'
 import { useAuth } from '../context/AuthContext.jsx'
 import { useLanguage } from '../context/LanguageContext.jsx'
+import { useToast } from '../context/ToastContext.jsx'
+import { getApiErrorMessage, reviews as reviewsApi, REVIEW_DATA_CHANGED_EVENT } from '../services/api.js'
 
 const orderStatuses = [
   { translationKey: 'allOrders', status: 'all' },
@@ -45,14 +47,44 @@ function getRouteGroup(pathname) {
 function Sidebar({ open, onClose }) {
   const { logout } = useAuth()
   const { t } = useLanguage()
+  const toast = useToast()
   const { pathname, search } = useLocation()
   const navigate = useNavigate()
   const [lastPathname, setLastPathname] = useState(pathname)
   const [collapsed, setCollapsed] = useState(false)
   const [openGroup, setOpenGroup] = useState(() => getRouteGroup(pathname))
+  const [pendingReviewCount, setPendingReviewCount] = useState(null)
   const isOrdersRoute = pathname === '/admin/orders'
   const selectedOrderStatus = new URLSearchParams(search).get('status') ?? 'all'
   const transactionsLabel = t('transactions')
+
+  useEffect(() => {
+    let active = true
+    let hasShownLoadError = false
+    const loadPendingReviews = async () => {
+      try {
+        const { data } = await reviewsApi.getSummary()
+        if (active) {
+          setPendingReviewCount(Number(data.pendingCount) || 0)
+          hasShownLoadError = false
+        }
+      } catch (error) {
+        if (active && !hasShownLoadError) {
+          toast.error(getApiErrorMessage(error, 'Could not load pending review count.'))
+          hasShownLoadError = true
+        }
+      }
+    }
+
+    void loadPendingReviews()
+    window.addEventListener(REVIEW_DATA_CHANGED_EVENT, loadPendingReviews)
+    const intervalId = window.setInterval(loadPendingReviews, 30000)
+    return () => {
+      active = false
+      window.removeEventListener(REVIEW_DATA_CHANGED_EVENT, loadPendingReviews)
+      window.clearInterval(intervalId)
+    }
+  }, [toast])
 
   if (pathname !== lastPathname) {
     setLastPathname(pathname)
@@ -319,7 +351,7 @@ function Sidebar({ open, onClose }) {
                 collapsed ? 'lg:hidden' : ''
               }`}
             >
-              10
+              {pendingReviewCount ?? '…'}
             </span>
           </Link>
           <Link

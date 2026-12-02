@@ -448,24 +448,90 @@ exports.listReviews = async (req, res) => {
   return res.json({ reviews })
 }
 
+exports.reviewSummary = async (req, res) => {
+  const publishedRatingsWhere = { status: 'PUBLISHED' }
+  const [totalReviews, pendingCount, lowRatingCount, ratingCounts, deliveryAggregate, deliveryRatingCount] = await Promise.all([
+    prisma.review.count(),
+    prisma.review.count({ where: { status: 'PENDING' } }),
+    prisma.review.count({ where: { status: { not: 'HIDDEN' }, rating: { lte: 2 } } }),
+    prisma.review.groupBy({
+      by: ['rating'],
+      where: publishedRatingsWhere,
+      _count: { _all: true },
+    }),
+    prisma.order.aggregate({
+      where: { orderStatus: 'DELIVERED', deliveryRating: { not: null } },
+      _avg: { deliveryRating: true },
+    }),
+    prisma.order.count({ where: { orderStatus: 'DELIVERED', deliveryRating: { not: null } } }),
+  ])
+  const distribution = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 }
+  let visibleRatingCount = 0
+  let ratingTotal = 0
+  for (const entry of ratingCounts) {
+    const count = entry._count._all
+    distribution[entry.rating] = count
+    visibleRatingCount += count
+    ratingTotal += entry.rating * count
+  }
+  const distributionPercentages = Object.fromEntries(
+    Object.entries(distribution).map(([rating, count]) => [
+      rating,
+      visibleRatingCount ? Math.round((count / visibleRatingCount) * 100) : 0,
+    ]),
+  )
+
+  return res.json({
+    totalReviews,
+    pendingCount,
+    lowRatingCount,
+    overallRating: visibleRatingCount ? ratingTotal / visibleRatingCount : 0,
+    ratingCount: visibleRatingCount,
+    distribution,
+    distributionPercentages,
+    deliveryExperienceAverage: Number(deliveryAggregate._avg.deliveryRating || 0),
+    deliveryRatingCount,
+  })
+}
+
 exports.createReview = async (req, res) => {
-  const productId = requiredString(req.body.productId, 'productId')
-  const orderCode = requiredString(req.body.orderCode, 'orderCode')
-  const rating = Number(req.body.rating)
-  const comment = requiredString(req.body.comment, 'comment')
+  const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {}
+  const orderItemId = body.orderItemId === undefined ? null : requiredString(body.orderItemId, 'orderItemId')
+  const productId = orderItemId ? null : requiredString(body.productId, 'productId')
+  const orderCode = orderItemId ? null : requiredString(body.orderCode, 'orderCode')
+  const rating = Number(body.rating)
+  const comment = requiredString(body.comment, 'comment')
   if (!Number.isInteger(rating) || rating < 1 || rating > 5) throw httpError(400, 'rating must be an integer from 1 to 5')
+  if (comment.length > 2000) throw httpError(400, 'Review comments must be 2,000 characters or fewer')
   const order = await prisma.order.findFirst({
     where: {
-      orderCode,
       customerId: req.user.id,
       orderStatus: 'DELIVERED',
-      items: { some: { productId } },
+      ...(orderItemId
+        ? { items: { some: { id: orderItemId } } }
+        : { orderCode, items: { some: { productId } } }),
+    },
+    include: {
+      items: {
+        where: orderItemId ? { id: orderItemId } : { productId },
+        select: { id: true, productId: true },
+        orderBy: { id: 'asc' },
+      },
     },
   })
   if (!order) throw httpError(403, 'Reviews can only be submitted for products in your delivered orders')
+  const orderItem = order.items[0]
   try {
     const review = await prisma.review.create({
-      data: { productId, userId: req.user.id, orderCode, rating, comment, status: 'PENDING' },
+      data: {
+        orderItemId: orderItem.id,
+        productId: orderItem.productId,
+        userId: req.user.id,
+        orderCode: order.orderCode,
+        rating,
+        comment,
+        status: 'PENDING',
+      },
     })
     return res.status(201).json({ review })
   } catch (error) {
@@ -476,15 +542,19 @@ exports.createReview = async (req, res) => {
 }
 
 exports.moderateReview = async (req, res) => {
+  const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {}
   const data = {}
-  if (req.body.status !== undefined) {
-    const status = String(req.body.status).toUpperCase()
+  if (body.status !== undefined) {
+    const status = String(body.status).toUpperCase()
     if (!['PENDING', 'PUBLISHED', 'HIDDEN'].includes(status)) throw httpError(400, 'Invalid review status')
     data.status = status
   }
-  if (req.body.adminReply !== undefined) {
-    if (req.body.adminReply !== null && typeof req.body.adminReply !== 'string') throw httpError(400, 'adminReply must be a string or null')
-    data.adminReply = req.body.adminReply
+  if (body.adminReply !== undefined) {
+    if (body.adminReply !== null && typeof body.adminReply !== 'string') throw httpError(400, 'adminReply must be a string or null')
+    if (typeof body.adminReply === 'string' && body.adminReply.length > 2000) {
+      throw httpError(400, 'adminReply must be 2,000 characters or fewer')
+    }
+    data.adminReply = body.adminReply
   }
   if (!Object.keys(data).length) throw httpError(400, 'Provide status or adminReply')
   try {

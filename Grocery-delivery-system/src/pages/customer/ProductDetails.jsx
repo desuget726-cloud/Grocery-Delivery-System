@@ -1,12 +1,13 @@
-import { ArrowLeft, Heart, Minus, Plus, ShoppingCart } from 'lucide-react'
+import { ArrowLeft, Heart, Minus, Plus, ShoppingCart, Star } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import ProductCard from '../../components/ProductCard.jsx'
 import ImageWithFallback from '../../components/ImageWithFallback.jsx'
+import { useAuth } from '../../context/AuthContext.jsx'
 import { useCart } from '../../context/CartContext.jsx'
 import { useStoreSettings } from '../../context/StoreSettingsContext.jsx'
 import { useWishlist } from '../../context/WishlistContext.jsx'
-import { getApiErrorMessage, products as productsApi } from '../../services/api.js'
+import { getApiErrorMessage, orders as ordersApi, products as productsApi, REVIEW_DATA_CHANGED_EVENT } from '../../services/api.js'
 import { useToast } from '../../context/ToastContext.jsx'
 import categorySlug from '../../utils/categorySlug.js'
 import formatCurrency from '../../utils/formatCurrency.js'
@@ -14,6 +15,7 @@ import formatCurrency from '../../utils/formatCurrency.js'
 function ProductDetails() {
   const { id, productId } = useParams()
   const toast = useToast()
+  const { user, loading: authLoading } = useAuth()
   const storeSettings = useStoreSettings()
   const [product, setProduct] = useState(null)
   const [relatedProducts, setRelatedProducts] = useState([])
@@ -22,6 +24,13 @@ function ProductDetails() {
   const { isInWishlist, toggleWishlist } = useWishlist()
   const [quantity, setQuantity] = useState(1)
   const [wishlistError, setWishlistError] = useState('')
+  const [eligibleOrderItems, setEligibleOrderItems] = useState([])
+  const [eligibleOrdersProductId, setEligibleOrdersProductId] = useState('')
+  const [eligibleOrdersError, setEligibleOrdersError] = useState('')
+  const [selectedOrderItemId, setSelectedOrderItemId] = useState('')
+  const [reviewRating, setReviewRating] = useState(0)
+  const [reviewComment, setReviewComment] = useState('')
+  const [submittingReview, setSubmittingReview] = useState(false)
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'smooth' })
@@ -45,6 +54,44 @@ function ProductDetails() {
     }
   }, [id, productId, toast])
 
+  useEffect(() => {
+    if (authLoading || !product?.id || user?.role !== 'customer') return
+
+    let active = true
+    ordersApi.getMyOrders()
+      .then((orders) => {
+        if (!active) return
+        const eligible = orders
+          .filter((order) => String(order.orderStatus).toUpperCase() === 'DELIVERED')
+          .flatMap((order) => order.items
+            .filter((item) => item.productId === product.id && !item.reviews?.length)
+            .map((item) => ({
+              orderId: order.id,
+              orderCode: order.code || order.orderCode,
+              orderItemId: item.orderItemId || item.id,
+            })))
+        setEligibleOrderItems(eligible)
+        setSelectedOrderItemId((current) =>
+          eligible.some((item) => item.orderItemId === current)
+            ? current
+            : eligible[0]?.orderItemId || '',
+        )
+        setEligibleOrdersError('')
+        setEligibleOrdersProductId(product.id)
+      })
+      .catch((error) => {
+        if (active) {
+          setEligibleOrderItems([])
+          setEligibleOrdersError(getApiErrorMessage(error, 'Could not check your delivered orders.'))
+          setEligibleOrdersProductId(product.id)
+        }
+      })
+
+    return () => {
+      active = false
+    }
+  }, [authLoading, product?.id, user?.id, user?.role, toast])
+
   if (loadedProductId !== (id || productId)) {
     return <p className="rounded-2xl bg-white p-8 text-center text-slate-500">Loading product…</p>
   }
@@ -64,6 +111,11 @@ function ProductDetails() {
   const image = product.image || product.imageUrl
   const isWishlisted = isInWishlist(product.id)
   const isDiscounted = Number(product.originalPrice) > Number(product.price)
+  const eligibleOrdersLoading = user?.role === 'customer' && eligibleOrdersProductId !== product.id
+  const publishedReviews = Array.isArray(product.reviews) ? product.reviews : []
+  const averageRating = publishedReviews.length
+    ? publishedReviews.reduce((sum, review) => sum + Number(review.rating || 0), 0) / publishedReviews.length
+    : 0
   const handleWishlistToggle = async (event) => {
     event.preventDefault()
     event.stopPropagation()
@@ -77,6 +129,35 @@ function ProductDetails() {
 
   const handleAddToCart = () => {
     addToCart(product, quantity)
+  }
+
+  const submitReview = async (event) => {
+    event.preventDefault()
+    const selected = eligibleOrderItems.find((item) => item.orderItemId === selectedOrderItemId)
+    if (!selected || !reviewRating || !reviewComment.trim()) {
+      toast.error('Choose a delivered order, a star rating, and write a review.')
+      return
+    }
+    setSubmittingReview(true)
+    try {
+      await ordersApi.submitReviews(selected.orderId, {
+        items: [{
+          orderItemId: selected.orderItemId,
+          rating: reviewRating,
+          comment: reviewComment.trim(),
+        }],
+      })
+      setEligibleOrderItems((current) => current.filter((item) => item.orderItemId !== selected.orderItemId))
+      setSelectedOrderItemId('')
+      setReviewRating(0)
+      setReviewComment('')
+      window.dispatchEvent(new Event(REVIEW_DATA_CHANGED_EVENT))
+      toast.success('Review submitted for approval. Thank you!')
+    } catch (error) {
+      toast.error(getApiErrorMessage(error, 'Could not submit your review.'))
+    } finally {
+      setSubmittingReview(false)
+    }
   }
 
   return (
@@ -109,7 +190,7 @@ function ProductDetails() {
           </h1>
           <p className="mt-2 text-slate-500">{product.unit}</p>
           <p className="mt-3 text-sm font-semibold text-slate-700">
-            <span className="text-[#F04E00]">{Number(product.rating || 0).toFixed(1)} ★</span> • {product.reviews?.length || 0} Reviews
+            <span className="text-[#F04E00]">{averageRating.toFixed(1)} ★</span> • {publishedReviews.length} Reviews
           </p>
           <button
             type="button"
@@ -196,6 +277,112 @@ function ProductDetails() {
               {inStock ? 'Add to Cart' : 'Out of stock'}
             </button>
           </div>
+        </div>
+      </section>
+
+      <section aria-labelledby="product-reviews-heading" className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-8">
+        <div className="flex flex-wrap items-end justify-between gap-3 border-b border-slate-100 pb-4">
+          <div>
+            <h2 id="product-reviews-heading" className="text-xl font-extrabold text-[#0E532B]">Customer reviews</h2>
+            <p className="mt-1 text-sm text-slate-500">
+              {averageRating.toFixed(1)} out of 5 · {publishedReviews.length} published {publishedReviews.length === 1 ? 'review' : 'reviews'}
+            </p>
+          </div>
+          {publishedReviews.length > 0 && (
+            <div className="flex items-center gap-1" aria-label={`${averageRating.toFixed(1)} out of 5 stars`}>
+              {[1, 2, 3, 4, 5].map((value) => (
+                <Star key={value} aria-hidden="true" size={17} className={value <= Math.round(averageRating) ? 'fill-amber-400 text-amber-500' : 'text-slate-300'} />
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="mt-5 grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(280px,0.75fr)]">
+          <div className="space-y-4">
+            {publishedReviews.length ? publishedReviews.map((review) => (
+              <article key={review.id} className="rounded-xl border border-slate-100 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="font-semibold text-slate-800">{review.user?.fullName || 'Verified customer'}</p>
+                  <time className="text-xs text-slate-400" dateTime={review.createdAt}>
+                    {new Date(review.createdAt).toLocaleDateString()}
+                  </time>
+                </div>
+                <div className="mt-2 flex items-center gap-1" aria-label={`${review.rating} out of 5 stars`}>
+                  {[1, 2, 3, 4, 5].map((value) => (
+                    <Star key={value} aria-hidden="true" size={15} className={value <= review.rating ? 'fill-amber-400 text-amber-500' : 'text-slate-300'} />
+                  ))}
+                  <span className="ml-1 text-xs text-slate-500">{review.rating}/5</span>
+                </div>
+                <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-slate-600">{review.comment}</p>
+                {review.adminReply && (
+                  <div className="mt-3 rounded-lg bg-emerald-50 p-3">
+                    <p className="text-xs font-bold text-emerald-800">Response from the store</p>
+                    <p className="mt-1 whitespace-pre-wrap text-sm text-emerald-900">{review.adminReply}</p>
+                  </div>
+                )}
+              </article>
+            )) : (
+              <p className="rounded-xl bg-slate-50 p-5 text-sm text-slate-500">No published reviews yet. Be the first verified buyer to share your experience.</p>
+            )}
+          </div>
+
+          <aside className="rounded-2xl bg-slate-50 p-4 sm:p-5">
+            <h3 className="font-bold text-slate-900">Write a review</h3>
+            {user?.role === 'customer' ? eligibleOrdersLoading ? (
+              <p className="mt-3 text-sm text-slate-500">Checking delivered purchases…</p>
+            ) : eligibleOrdersError ? (
+              <p role="alert" className="mt-3 text-sm text-rose-700">{eligibleOrdersError}</p>
+            ) : eligibleOrderItems.length ? (
+              <form onSubmit={submitReview} className="mt-3 space-y-3">
+                <label className="block text-xs font-semibold text-slate-700">
+                  Delivered order
+                  <select
+                    value={selectedOrderItemId}
+                    onChange={(event) => setSelectedOrderItemId(event.target.value)}
+                    className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm font-normal"
+                  >
+                    {eligibleOrderItems.map((item) => (
+                      <option key={item.orderItemId} value={item.orderItemId}>{item.orderCode}</option>
+                    ))}
+                  </select>
+                </label>
+                <div>
+                  <p className="text-xs font-semibold text-slate-700">Your rating</p>
+                  <div className="mt-1 flex items-center gap-1" role="group" aria-label="Rate product">
+                    {[1, 2, 3, 4, 5].map((value) => (
+                      <button key={value} type="button" aria-label={`${value} star${value === 1 ? '' : 's'}`} aria-pressed={reviewRating === value} onClick={() => setReviewRating(value)} className="rounded p-1">
+                        <Star aria-hidden="true" size={22} className={value <= reviewRating ? 'fill-amber-400 text-amber-500' : 'text-slate-300'} />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <label className="block text-xs font-semibold text-slate-700">
+                  Comment
+                  <textarea
+                    required
+                    maxLength="2000"
+                    rows="4"
+                    value={reviewComment}
+                    onChange={(event) => setReviewComment(event.target.value)}
+                    className="mt-1.5 w-full resize-y rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm font-normal"
+                    placeholder="Share your experience with this product"
+                  />
+                </label>
+                <button type="submit" disabled={submittingReview} className="w-full rounded-xl bg-[#1E8E3E] px-4 py-2.5 text-sm font-bold text-white hover:bg-[#0E532B] disabled:opacity-50">
+                  {submittingReview ? 'Submitting…' : 'Submit review'}
+                </button>
+                <p className="text-xs leading-5 text-slate-500">Reviews from delivered purchases are verified and published after moderation.</p>
+              </form>
+            ) : (
+              <p className="mt-3 text-sm leading-6 text-slate-500">You can review this product after an order containing it has been delivered. Each order item can be reviewed once.</p>
+            ) : user ? (
+              <p className="mt-3 text-sm leading-6 text-slate-500">Sign in with a customer account to review a delivered purchase.</p>
+            ) : (
+              <p className="mt-3 text-sm leading-6 text-slate-500">
+                <Link to="/login" className="font-semibold text-emerald-700 hover:underline">Sign in</Link> with a customer account to review a delivered purchase.
+              </p>
+            )}
+          </aside>
         </div>
       </section>
 

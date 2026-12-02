@@ -86,6 +86,7 @@ module.exports = {
     { name: 'Auth', description: 'Registration, sign-in, and password recovery.' },
     { name: 'Catalog', description: 'Product and category browsing and administration.' },
     { name: 'Orders & Checkout', description: 'Orders, order assignment, and Chapa checkout.' },
+    { name: 'Reviews', description: 'Verified customer product reviews, moderation, and review statistics.' },
     { name: 'Delivery Zones', description: 'Public active zones and admin zone management.' },
     { name: 'Delivery / Rider', description: 'Delivery staff dashboard and delivery completion.' },
     { name: 'Admin', description: 'Administrative dashboards, users, audit logs, and store settings.' },
@@ -250,6 +251,14 @@ module.exports = {
         description: customerOnly,
       }),
     },
+    '/api/orders/{id}/reviews': {
+      parameters: [idParameter],
+      post: operation('Reviews', 'Submit product reviews and a delivery rating for a delivered order', {
+        protected: true,
+        description: customerOnly,
+        body: 'SubmitOrderReviewsRequest',
+      }),
+    },
     '/api/orders/{id}/status': {
       parameters: [idParameter],
       patch: operation('Orders & Checkout', 'Update an order status', {
@@ -278,6 +287,42 @@ module.exports = {
       post: operation('Orders & Checkout', 'Retry a Chapa payment for an order', {
         protected: true,
         description: customerOnly,
+      }),
+    },
+    '/api/reviews': {
+      get: operation('Reviews', 'List published reviews', {
+        parameters: [queryParameter('productId', 'Filter published reviews by product ID.')],
+      }),
+      post: operation('Reviews', 'Submit a verified product review', {
+        protected: true,
+        description: customerOnly,
+        body: 'CreateReviewRequest',
+        successCode: 201,
+      }),
+    },
+    '/api/reviews/manage': {
+      get: operation('Reviews', 'List reviews for moderation', {
+        protected: true,
+        description: adminOnly,
+        parameters: [queryParameter('status', 'Filter by PENDING, PUBLISHED, or HIDDEN status.')],
+      }),
+    },
+    '/api/reviews/manage/summary': {
+      get: operation('Reviews', 'Get database-backed review and delivery-rating statistics', {
+        protected: true,
+        description: adminOnly,
+      }),
+    },
+    '/api/reviews/{id}': {
+      parameters: [idParameter],
+      patch: operation('Reviews', 'Publish, hide, or reply to a customer review', {
+        protected: true,
+        description: adminOnly,
+        body: 'ModerateReviewRequest',
+      }),
+      delete: operation('Reviews', 'Delete a customer review', {
+        protected: true,
+        description: adminOnly,
       }),
     },
     '/api/payments/chapa/initialize': {
@@ -595,6 +640,42 @@ module.exports = {
           paymentMethod: { type: 'string', enum: ['COD', 'CHAPA', 'CBE_BIRR', 'TELEBIRR'] },
           couponCode: { type: 'string' },
         },
+      },
+      SubmitOrderReviewsRequest: {
+        type: 'object',
+        properties: {
+          items: {
+            type: 'array',
+            items: {
+              type: 'object',
+              required: ['orderItemId', 'rating', 'comment'],
+              properties: {
+                orderItemId: { type: 'string' },
+                rating: { type: 'integer', minimum: 1, maximum: 5 },
+                comment: { type: 'string', minLength: 1, maxLength: 2000 },
+              },
+            },
+          },
+          deliveryRating: { type: 'integer', minimum: 1, maximum: 5, nullable: true },
+        },
+        anyOf: [{ required: ['items'] }, { required: ['deliveryRating'] }],
+      },
+      CreateReviewRequest: {
+        type: 'object',
+        required: ['orderItemId', 'rating', 'comment'],
+        properties: {
+          orderItemId: { type: 'string' },
+          rating: { type: 'integer', minimum: 1, maximum: 5 },
+          comment: { type: 'string', minLength: 1, maxLength: 2000 },
+        },
+      },
+      ModerateReviewRequest: {
+        type: 'object',
+        properties: {
+          status: { type: 'string', enum: ['PENDING', 'PUBLISHED', 'HIDDEN'] },
+          adminReply: { type: 'string', nullable: true, maxLength: 2000 },
+        },
+        minProperties: 1,
       },
       OrderStatusRequest: {
         type: 'object',

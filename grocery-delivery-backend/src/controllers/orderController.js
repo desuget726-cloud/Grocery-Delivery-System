@@ -219,10 +219,125 @@ exports.createOrder = async (req, res) => {
 exports.myOrders = async (req, res) => {
   const orders = await prisma.order.findMany({
     where: { customerId: req.user.id },
-    include: { items: true, rider: { select: { id: true, fullName: true, phone: true, rating: true } }, transactions: true },
+    include: {
+      items: {
+        include: {
+          reviews: { where: { userId: req.user.id }, select: { id: true, rating: true, comment: true, status: true } },
+        },
+      },
+      rider: { select: { id: true, fullName: true, phone: true, rating: true } },
+      transactions: true,
+    },
     orderBy: { createdAt: 'desc' },
   })
   return res.json({ orders })
+}
+
+exports.submitOrderReviews = async (req, res) => {
+  const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {}
+  const submissions = body.items === undefined ? [] : body.items
+  if (!Array.isArray(submissions)) throw httpError(400, 'items must be an array')
+
+  const normalizedReviews = submissions.map((submission) => {
+    if (!submission || typeof submission !== 'object' || Array.isArray(submission)) {
+      throw httpError(400, 'Each item review must be an object')
+    }
+    const orderItemId = requiredString(submission.orderItemId, 'orderItemId')
+    const rating = Number(submission.rating)
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+      throw httpError(400, 'Each item rating must be an integer from 1 to 5')
+    }
+    const comment = requiredString(submission.comment, 'comment')
+    if (comment.length > 2000) throw httpError(400, 'Review comments must be 2,000 characters or fewer')
+    return { orderItemId, rating, comment }
+  })
+  if (new Set(normalizedReviews.map((review) => review.orderItemId)).size !== normalizedReviews.length) {
+    throw httpError(400, 'An order item can only be reviewed once per submission')
+  }
+
+  const deliveryRating = body.deliveryRating === undefined || body.deliveryRating === null
+    ? null
+    : Number(body.deliveryRating)
+  if (deliveryRating !== null && (!Number.isInteger(deliveryRating) || deliveryRating < 1 || deliveryRating > 5)) {
+    throw httpError(400, 'deliveryRating must be an integer from 1 to 5')
+  }
+  if (!normalizedReviews.length && deliveryRating === null) {
+    throw httpError(400, 'Provide at least one product review or delivery rating')
+  }
+
+  let order
+  try {
+    order = await prisma.$transaction(async (tx) => {
+      const existing = await tx.order.findFirst({
+        where: {
+          id: req.params.id,
+          customerId: req.user.id,
+          orderStatus: 'DELIVERED',
+        },
+        include: {
+          items: {
+            include: { reviews: { where: { userId: req.user.id }, select: { id: true } } },
+          },
+        },
+      })
+      if (!existing) throw httpError(404, 'Delivered order not found')
+
+      const itemsById = new Map(existing.items.map((item) => [item.id, item]))
+      for (const submission of normalizedReviews) {
+        const item = itemsById.get(submission.orderItemId)
+        if (!item) throw httpError(400, 'A reviewed item does not belong to this order')
+        if (item.reviews.length) throw httpError(409, 'You have already reviewed one of these order items')
+        await tx.review.create({
+          data: {
+            orderItemId: item.id,
+            productId: item.productId,
+            userId: req.user.id,
+            orderCode: existing.orderCode,
+            rating: submission.rating,
+            comment: submission.comment,
+            status: 'PENDING',
+          },
+        })
+      }
+
+      if (deliveryRating !== null) {
+        if (existing.deliveryRating !== null) throw httpError(409, 'You have already rated this delivery')
+        const updated = await tx.order.updateMany({
+          where: { id: existing.id, orderStatus: 'DELIVERED', deliveryRating: null },
+          data: { deliveryRating, deliveryRatedAt: new Date() },
+        })
+        if (updated.count !== 1) throw httpError(409, 'This delivery has already been rated')
+      }
+
+      return tx.order.findUnique({
+        where: { id: existing.id },
+        include: {
+          items: {
+            include: {
+              reviews: { where: { userId: req.user.id }, select: { id: true, rating: true, comment: true, status: true } },
+            },
+          },
+          rider: { select: { id: true, fullName: true, phone: true, rating: true } },
+          transactions: true,
+        },
+      })
+    }, { isolationLevel: 'Serializable' })
+  } catch (error) {
+    if (error?.code === 'P2002' || error?.code === 'P2034') {
+      throw httpError(409, 'The review was submitted concurrently; refresh your order and try again')
+    }
+    throw error
+  }
+
+  await logAudit({
+    req,
+    user: req.user,
+    action: 'SUBMIT_ORDER_REVIEWS',
+    entity: 'Order',
+    entityId: order.id,
+    details: `Submitted product or delivery feedback for ${order.orderCode}.`,
+  })
+  return res.json({ order })
 }
 
 exports.cancelOrder = async (req, res) => {

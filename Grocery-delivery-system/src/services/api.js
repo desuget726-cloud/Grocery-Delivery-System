@@ -5,6 +5,8 @@ export const api = axios.create({
   headers: { 'Content-Type': 'application/json' },
 })
 
+export const REVIEW_DATA_CHANGED_EVENT = 'grocery:review-data-changed'
+
 api.interceptors.request.use((config) => {
   const token =
     typeof window !== 'undefined'
@@ -202,6 +204,10 @@ export const orders = {
     const response = await api.post(`/orders/${id}/collect-cod`)
     return { ...response, data: { ...response.data, order: normalizeOrder(response.data.order) } }
   },
+  async submitReviews(id, data) {
+    const response = await api.post(`/orders/${id}/reviews`, data)
+    return { ...response, data: { ...response.data, order: normalizeOrder(response.data.order) } }
+  },
   async assignRider(id, riderId) {
     const resolvedRiderId = riderId === null
       ? null
@@ -287,6 +293,7 @@ export const payments = {
 
 export const reviews = {
   getAll: (params) => api.get('/reviews/manage', { params }),
+  getSummary: () => api.get('/reviews/manage/summary'),
   create: (data) => api.post('/reviews', data),
   update: (id, data) => api.patch(`/reviews/${id}`, data),
   remove: (id) => api.delete(`/reviews/${id}`),

@@ -15,6 +15,7 @@ import {
   Search,
   ShieldCheck,
   ShoppingBag,
+  Star,
   Truck,
   UserRound,
   X,
@@ -26,7 +27,7 @@ import logo from '../../assets/logo.png'
 import OrderStatus from '../../components/OrderStatus.jsx'
 import { useCart } from '../../context/CartContext.jsx'
 import { useToast } from '../../context/ToastContext.jsx'
-import { getApiErrorMessage, orders as ordersApi, payments as paymentsApi } from '../../services/api.js'
+import { getApiErrorMessage, orders as ordersApi, payments as paymentsApi, REVIEW_DATA_CHANGED_EVENT } from '../../services/api.js'
 
 const orderFilters = ['All Orders', 'Active', 'Delivered', 'Canceled']
 
@@ -547,6 +548,128 @@ function CancelOrderModal({ order, onCancel, onConfirm }) {
   )
 }
 
+function ReviewModal({ order, onClose, onSubmit, saving }) {
+  const itemsToReview = order.items.filter((item) => !item.reviews?.length)
+  const [ratings, setRatings] = useState({})
+  const [comments, setComments] = useState({})
+  const [deliveryRating, setDeliveryRating] = useState(order.deliveryRating || 0)
+  const [error, setError] = useState('')
+
+  const submit = (event) => {
+    event.preventDefault()
+    const items = itemsToReview.map((item) => ({
+      orderItemId: item.orderItemId || item.id,
+      rating: Number(ratings[item.orderItemId || item.id]),
+      comment: (comments[item.orderItemId || item.id] || '').trim(),
+    }))
+    if (items.some((item) => !item.rating || !item.comment)) {
+      setError('Choose a star rating and leave a comment for each product.')
+      return
+    }
+    if (order.deliveryRating == null && !deliveryRating) {
+      setError('Please rate your delivery experience.')
+      return
+    }
+    setError('')
+    onSubmit({
+      items,
+      ...(order.deliveryRating == null ? { deliveryRating: Number(deliveryRating) } : {}),
+    })
+  }
+
+  return (
+    <div className="fixed inset-0 z-[70] flex items-center justify-center overflow-y-auto bg-slate-950/60 p-4">
+      <section
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="order-review-title"
+        className="my-auto max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl sm:p-7"
+      >
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <h2 id="order-review-title" className="text-xl font-bold text-[#0E532B]">Rate your order</h2>
+            <p className="mt-1 text-sm text-slate-500">Order {order.code || order.orderCode}</p>
+          </div>
+          <button type="button" onClick={onClose} aria-label="Close review form" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100">
+            <X aria-hidden="true" size={18} />
+          </button>
+        </div>
+
+        <form onSubmit={submit} className="mt-5 space-y-5">
+          {itemsToReview.map((item) => {
+            const itemId = item.orderItemId || item.id
+            const rating = Number(ratings[itemId]) || 0
+            return (
+              <fieldset key={itemId} className="rounded-xl border border-slate-200 p-4">
+                <legend className="px-1 text-sm font-bold text-slate-800">{item.name}</legend>
+                <div className="mt-1 flex items-center gap-1" role="group" aria-label={`Rate ${item.name}`}>
+                  {[1, 2, 3, 4, 5].map((value) => (
+                    <button
+                      key={value}
+                      type="button"
+                      aria-label={`${value} star${value === 1 ? '' : 's'}`}
+                      aria-pressed={rating === value}
+                      onClick={() => setRatings((current) => ({ ...current, [itemId]: value }))}
+                      className="rounded p-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1E8E3E]"
+                    >
+                      <Star aria-hidden="true" size={23} className={value <= rating ? 'fill-amber-400 text-amber-500' : 'text-slate-300'} />
+                    </button>
+                  ))}
+                </div>
+                <label className="mt-3 block text-xs font-semibold text-slate-700">
+                  Your product review
+                  <textarea
+                    rows="3"
+                    maxLength="2000"
+                    required
+                    value={comments[itemId] || ''}
+                    onChange={(event) => setComments((current) => ({ ...current, [itemId]: event.target.value }))}
+                    className="mt-1.5 w-full resize-y rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-normal outline-none focus:border-[#1E8E3E]"
+                    placeholder="What did you think of this product?"
+                  />
+                </label>
+              </fieldset>
+            )
+          })}
+
+          {order.deliveryRating == null ? (
+            <fieldset className="rounded-xl border border-slate-200 p-4">
+              <legend className="px-1 text-sm font-bold text-slate-800">Delivery experience</legend>
+              <p className="text-xs text-slate-500">How was the delivery and handoff?</p>
+              <div className="mt-2 flex items-center gap-1" role="group" aria-label="Rate delivery experience">
+                {[1, 2, 3, 4, 5].map((value) => (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-label={`${value} star${value === 1 ? '' : 's'}`}
+                    aria-pressed={deliveryRating === value}
+                    onClick={() => setDeliveryRating(value)}
+                    className="rounded p-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1E8E3E]"
+                  >
+                    <Star aria-hidden="true" size={23} className={value <= deliveryRating ? 'fill-amber-400 text-amber-500' : 'text-slate-300'} />
+                  </button>
+                ))}
+              </div>
+            </fieldset>
+          ) : (
+            <p className="rounded-xl bg-emerald-50 p-3 text-sm font-medium text-emerald-800">
+              Delivery experience already rated {order.deliveryRating} out of 5.
+            </p>
+          )}
+
+          {error && <p role="alert" className="text-sm font-medium text-rose-700">{error}</p>}
+          <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
+            <button type="button" onClick={onClose} disabled={saving} className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-600 disabled:opacity-50">Cancel</button>
+            <button type="submit" disabled={saving} className="rounded-xl bg-[#1E8E3E] px-4 py-2.5 text-sm font-bold text-white hover:bg-[#0E532B] disabled:opacity-50">
+              {saving ? 'Submitting…' : 'Submit review'}
+            </button>
+          </div>
+        </form>
+      </section>
+    </div>
+  )
+}
+
 function MyOrders() {
   const toast = useToast()
   const { orderId } = useParams()
@@ -559,6 +682,8 @@ function MyOrders() {
   const [actionError, setActionError] = useState(false)
   const [receiptOrder, setReceiptOrder] = useState(null)
   const [orderToCancel, setOrderToCancel] = useState(null)
+  const [reviewOrder, setReviewOrder] = useState(null)
+  const [savingReview, setSavingReview] = useState(false)
   const [expandedOrders, setExpandedOrders] = useState(() => new Set())
   const [payingOrderId, setPayingOrderId] = useState(null)
 
@@ -740,6 +865,22 @@ function MyOrders() {
     }
   }
 
+  const submitOrderReview = async (payload) => {
+    if (!reviewOrder) return
+    setSavingReview(true)
+    try {
+      const { data } = await ordersApi.submitReviews(reviewOrder.id, payload)
+      setOrders((current) => current.map((order) => order.id === data.order.id ? data.order : order))
+      setReviewOrder(null)
+      window.dispatchEvent(new Event(REVIEW_DATA_CHANGED_EVENT))
+      toast.success('Thank you for reviewing your order.')
+    } catch (error) {
+      toast.error(getApiErrorMessage(error, 'Could not submit your review. Please try again.'))
+    } finally {
+      setSavingReview(false)
+    }
+  }
+
   const stats = [
     { label: 'Total Orders', value: customerOrders.length, Icon: ShoppingBag, tone: 'text-[#0B4B8C] bg-blue-50' },
     { label: 'Active in Transit', value: activeCount, Icon: Truck, tone: 'text-[#F04E00] bg-orange-50' },
@@ -858,6 +999,8 @@ function MyOrders() {
               && paymentStatus !== 'PAID'
               && status !== 'canceled'
             const isExpanded = expandedOrders.has(order.id) || orderId === order.id
+            const needsReview = status === 'delivered'
+              && (order.deliveryRating == null || order.items.some((item) => !item.reviews?.length))
             const { subtotal, discount, deliveryFee, total } = getOrderTotals(order)
             const itemCount = order.items.reduce(
               (sum, item) => sum + (Number(item.quantity) || 0),
@@ -1015,6 +1158,22 @@ function MyOrders() {
                             <RotateCcw aria-hidden="true" size={16} />
                             Reorder Items
                           </button>
+                          {status === 'delivered' && needsReview && (
+                            <button
+                              type="button"
+                              onClick={() => setReviewOrder(order)}
+                              className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-sm font-bold text-amber-800 transition hover:bg-amber-100"
+                            >
+                              <Star aria-hidden="true" size={16} className="fill-amber-400 text-amber-500" />
+                              Rate &amp; Review
+                            </button>
+                          )}
+                          {status === 'delivered' && !needsReview && (
+                            <span className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-emerald-50 px-3.5 py-2.5 text-sm font-bold text-emerald-800">
+                              <PackageCheck aria-hidden="true" size={16} />
+                              Review complete
+                            </span>
+                          )}
                           {canPayWithChapa && (
                             <button
                               type="button"
@@ -1057,6 +1216,14 @@ function MyOrders() {
 
       {receiptOrder && (
         <ReceiptModal order={receiptOrder} onClose={() => setReceiptOrder(null)} />
+      )}
+      {reviewOrder && (
+        <ReviewModal
+          order={reviewOrder}
+          onClose={() => setReviewOrder(null)}
+          onSubmit={submitOrderReview}
+          saving={savingReview}
+        />
       )}
       <CancelOrderModal
         order={orderToCancel}

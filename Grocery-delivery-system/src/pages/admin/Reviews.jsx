@@ -8,13 +8,13 @@ import {
   Search,
   Send,
   Star,
-  ThumbsUp,
   Trash2,
 } from 'lucide-react'
+import ImageWithFallback from '../../components/ImageWithFallback.jsx'
 import { useLanguage } from '../../context/LanguageContext.jsx'
 import { useToast } from '../../context/ToastContext.jsx'
 import { logAuditEvent } from '../../services/auditLog.js'
-import { getApiErrorMessage, reviews as reviewsApi } from '../../services/api.js'
+import { getApiErrorMessage, reviews as reviewsApi, REVIEW_DATA_CHANGED_EVENT } from '../../services/api.js'
 
 
 const ratingOptions = ['All Ratings', '5 Stars', '4 Stars', '3 Stars', '1–2 Stars']
@@ -56,6 +56,16 @@ function Reviews() {
   const { t } = useLanguage()
   const toast = useToast()
   const [reviews, setReviews] = useState([])
+  const [summary, setSummary] = useState({
+    totalReviews: 0,
+    pendingCount: 0,
+    lowRatingCount: 0,
+    overallRating: 0,
+    ratingCount: 0,
+    distributionPercentages: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 },
+    deliveryExperienceAverage: 0,
+    deliveryRatingCount: 0,
+  })
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState('All')
   const [ratingFilter, setRatingFilter] = useState('All Ratings')
@@ -80,6 +90,16 @@ function Reviews() {
         })))
       })
       .catch((error) => toast.error(getApiErrorMessage(error, 'Could not load reviews.')))
+
+    const loadSummary = async () => {
+      try {
+        const { data } = await reviewsApi.getSummary()
+        if (active) setSummary(data)
+      } catch (error) {
+        if (active) toast.error(getApiErrorMessage(error, 'Could not load review statistics.'))
+      }
+    }
+    void loadSummary()
     return () => {
       active = false
     }
@@ -109,12 +129,22 @@ function Reviews() {
     })
   }, [reviews, search, statusFilter, ratingFilter])
 
-  const pendingCount = reviews.filter((review) => review.status === 'Pending').length
-  const lowRatingCount = reviews.filter((review) => review.rating <= 2).length
-  const totalReviews = reviews.length
+  const pendingCount = summary.pendingCount
+  const lowRatingCount = summary.lowRatingCount
+  const totalReviews = summary.totalReviews
   const needsReplyCount = reviews.filter(
     (review) => !review.reply && review.status !== 'Hidden',
   ).length
+
+  const refreshSummary = async () => {
+    try {
+      const { data } = await reviewsApi.getSummary()
+      setSummary(data)
+      window.dispatchEvent(new Event(REVIEW_DATA_CHANGED_EVENT))
+    } catch (error) {
+      toast.error(getApiErrorMessage(error, 'Could not refresh review statistics.'))
+    }
+  }
 
   const updateReview = async (reviewId, changes) => {
     const payload = {}
@@ -145,6 +175,7 @@ function Reviews() {
       category: 'Administration',
       resource: reviewId,
     })
+    void refreshSummary()
     if (changes.status === 'Published') toast.success('Review approved.')
     if (changes.status === 'Hidden') toast.success('Review hidden.')
     return true
@@ -178,6 +209,7 @@ function Reviews() {
       category: 'Administration',
       resource: review.id,
     })
+    void refreshSummary()
     toast.success('Review deleted.')
   }
 
@@ -205,24 +237,20 @@ function Reviews() {
             <div>
               <p className="text-sm font-semibold text-slate-600">{t('common.overallRating')}</p>
               <div className="mt-2 flex items-end gap-2">
-                <span className="text-5xl font-bold tracking-tight text-[#0E532B]">4.8</span>
+                <span className="text-5xl font-bold tracking-tight text-[#0E532B]">{Number(summary.overallRating || 0).toFixed(1)}</span>
                 <span className="mb-1 text-sm font-medium text-slate-400">/ 5.0</span>
               </div>
-              <div className="mt-2"><StarRating rating={5} size={19} /></div>
-              <p className="mt-2 text-xs text-slate-500">{t('common.basedOnVerifiedReviews')}</p>
+              <div className="mt-2"><StarRating rating={Math.round(Number(summary.overallRating || 0))} size={19} /></div>
+              <p className="mt-2 text-xs text-slate-500">Based on {summary.ratingCount} published reviews</p>
             </div>
             <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-orange-50 text-[#F04E00]">
               <Star size={21} className="fill-[#F04E00] text-[#F04E00]" />
             </span>
           </div>
           <div className="mt-5 space-y-2.5">
-            {[
-              { stars: 5, percentage: 76 },
-              { stars: 4, percentage: 15 },
-              { stars: 3, percentage: 5 },
-              { stars: 2, percentage: 2 },
-              { stars: 1, percentage: 2 },
-            ].map(({ stars, percentage }) => (
+            {[5, 4, 3, 2, 1].map((stars) => {
+              const percentage = Number(summary.distributionPercentages?.[stars]) || 0
+              return (
               <div key={stars} className="flex items-center gap-2.5 text-xs">
                 <span className="w-6 shrink-0 font-semibold text-slate-600">{stars}★</span>
                 <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-100">
@@ -230,7 +258,8 @@ function Reviews() {
                 </div>
                 <span className="w-8 shrink-0 text-right text-slate-500">{percentage}%</span>
               </div>
-            ))}
+              )
+            })}
           </div>
         </article>
 
@@ -241,8 +270,8 @@ function Reviews() {
               <span className="rounded-xl bg-[#EAF1F9] p-2 text-[#0B4B8C]"><MessageSquareText size={17} /></span>
             </div>
             <p className="mt-4 text-3xl font-bold tracking-tight text-[#0E532B]">{totalReviews}</p>
-            <p className="mt-1 text-xs text-slate-500">{t('common.verifiedCustomerFeedback')}</p>
-            <div className="mt-4 flex items-center gap-1 text-[11px] font-semibold text-[#0B4B8C]"><ThumbsUp size={13} /> {t('allTime')}</div>
+            <p className="mt-1 text-xs text-slate-500">Customer feedback received</p>
+            <div className="mt-4 text-[11px] font-semibold text-[#0B4B8C]">{t('allTime')}</div>
           </article>
           <button
             type="button"
@@ -278,9 +307,9 @@ function Reviews() {
               <span className="text-xs font-semibold text-slate-500 sm:text-sm">{t('common.deliveryExperienceAvg')}</span>
               <span className="rounded-xl bg-[#EAF5EC] p-2 text-[#1E8E3E]"><CheckCheck size={17} /></span>
             </div>
-            <p className="mt-4 flex items-baseline gap-1 text-3xl font-bold tracking-tight text-[#0E532B]">4.9 <span className="text-base text-[#F04E00]">★</span></p>
-            <p className="mt-1 text-xs text-slate-500">{t('common.riderSpeedCare')}</p>
-            <div className="mt-4 text-[11px] font-semibold text-[#1E8E3E]">{t('common.excellentCustomerExperience')}</div>
+            <p className="mt-4 flex items-baseline gap-1 text-3xl font-bold tracking-tight text-[#0E532B]">{Number(summary.deliveryExperienceAverage || 0).toFixed(1)} <span className="text-base text-[#F04E00]">★</span></p>
+            <p className="mt-1 text-xs text-slate-500">Based on {summary.deliveryRatingCount} delivery ratings</p>
+            <div className="mt-4 text-[11px] font-semibold text-[#1E8E3E]">{summary.deliveryRatingCount ? t('common.riderSpeedCare') : 'No delivery ratings yet'}</div>
           </article>
         </div>
       </section>
@@ -366,16 +395,10 @@ function Reviews() {
 
             <div className="flex flex-col gap-4 py-4 sm:flex-row sm:items-start">
               <div className="flex shrink-0 items-center gap-3 sm:w-[260px]">
-                <img
-                  src={`https://images.unsplash.com/${review.image}?auto=format&fit=crop&w=120&h=120&q=80`}
-                  alt=""
-                  className="h-12 w-12 rounded-xl bg-slate-100 object-cover"
-                />
+                <ImageWithFallback src={review.image} alt="" className="h-12 w-12 rounded-xl bg-slate-100 object-cover" />
                 <div className="min-w-0">
                   <p className="text-xs font-semibold text-slate-800">{review.product}</p>
-                  <span className={`mt-1 inline-flex rounded-full px-2 py-0.5 text-[10px] font-medium ${review.category === 'Delivery feedback' ? 'bg-blue-50 text-[#0B4B8C]' : 'bg-slate-100 text-slate-500'}`}>
-                    {review.category === 'Delivery feedback' ? 'Rider experience' : review.category}
-                  </span>
+                  <span className="mt-1 inline-flex rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-500">Product review</span>
                 </div>
               </div>
               <div className="min-w-0 flex-1">
